@@ -1,0 +1,52 @@
+name: ipc-ownership-guard
+description: >-
+  IPC Parcel uint64 read (ReadUint64) flows to a cache/resource operation
+  keyed by a pid-embedded uniqueId, with no ExtractPid/IsValidCallingPid
+  ownership guard. Malicious apps can cross-process access/release other
+  processes' caches.
+language: cpp
+required_capabilities:
+  - irguards_dominance
+  - local_taint
+fallback_capabilities:
+  irguards_dominance: line_proximity
+  local_taint: variable_access
+source_model:
+  family: "MessageParcel::ReadUint64"
+  shape: "reference_parameter_write"
+  function_names: ["ReadUint64"]
+  description: >-
+    Reads a uint64_t by reference. The high 32 bits encode the originating
+    process pid (ExtractPid(id) = id >> 32). Attacker-controlled Parcel
+    can supply any uniqueId.
+sink_model:
+  family: "cache operations keyed by uint64_t uniqueId"
+  names:
+    - ReleaseDrawingImageCache
+    - GetDrawingImageCache
+    - ReleasePixelMapCache
+    - GetPixelMapCache
+    - ClearUifirstCache
+    - RegisterTypeface
+    - UnRegisterTypeface
+    - HasTypeface
+    - AvcodecVideoGet
+    - AvcodecVideoStop
+  description: >-
+    All accept uint64_t uniqueId/NodeId as key with no callingPid parameter.
+    Ownership validation is the IPC caller's responsibility.
+guard_model:
+  family: "ExtractPid / IsValidCallingPid"
+  effective_when: >-
+    GuardCondition.controls(sinkBlock, testIsTrue) AND
+    guard checks same semantic value that reaches the sink
+  primary_method: IRGuards
+  supplementary_method: Dominance
+  diagnostic_method: AST sameCaseBlock
+  fallback_method: line_proximity
+variant_dimensions:
+  - sibling IPC stub cases in the same OnRemoteRequest switch
+  - sibling cache classes with same ownership pattern
+  - renamed ExtractPid wrappers or alternative pid-extraction idioms
+  - guard variants (IsValidCallingPid wrapper vs inline ExtractPid == callingPid)
+  - alternative flow shapes (field, cast, alias, multi-hop)
