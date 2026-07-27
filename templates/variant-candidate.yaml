@@ -1,4 +1,3 @@
-schema_version: 2
 candidate_id: CANDIDATE-ID
 seed_id: SEED-ID
 location:
@@ -7,22 +6,31 @@ location:
   function: qualified-function-name
 missing_invariant: description
 evidence_chain:
-  E0: {stage: R0, method: grep}
-  E1: {stage: Q1, method: AST-name-match}
-  E2: {stage: Q2, method: localFlow}
+  E0: null
+  E1: null
+  E2: null
   E3: null
-  E4a: {stage: Q4a, method: IPC-stub-AST}
+  E4a: null
   E4b: null
   E5: null
 evidence_limitations:
+  - level: E0
+    reason: "Not yet attempted"
+  - level: E1
+    reason: "Not yet attempted"
+  - level: E2
+    reason: "Not yet attempted"
   - level: E3
-    reason: "IRGuards not attempted; line-proximity used as hint only"
+    reason: "Not yet attempted"
+  - level: E4a
+    reason: "Not yet attempted"
   - level: E4b
     reason: "Global flow not attempted"
   - level: E5
     reason: "No runtime reproduction"
-classification: exploratory
+classification: inventory_only
 deduplication:
   original_seed: false
   known_advisory_or_fix: unresolved
   prior_candidate: unresolved
+disposition: unresolved
