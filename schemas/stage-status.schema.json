@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencode.ai/skills/codeql-variant-hunting/stage-status.schema.json",
+  "title": "Stage Execution Status",
+  "description": "Records what a stage EXECUTED (method, scope, runtime), not what each candidate obtained.",
+  "type": "object",
+  "required": ["stage", "status", "method", "artifacts"],
+  "properties": {
+    "stage": {
+      "enum": ["P0", "R0", "Q0", "Q1", "Q2", "Q3", "Q4a", "Q4b", "Q5", "A6"]
+    },
+    "status": {
+      "enum": ["complete", "degraded", "blocked", "not_applicable"]
+    },
+    "method": {
+      "type": "string",
+      "description": "Primary method used, e.g. localFlow, localTaint, AST-name-match, grep, IRGuards"
+    },
+    "scope": {
+      "type": "string",
+      "description": "Evaluation scope, e.g. file-level, function-level, full-DB"
+    },
+    "runtime_seconds": {
+      "type": "number"
+    },
+    "result_count": {
+      "type": "integer",
+      "description": "Number of distinct results (source/sink pairs, candidates found, etc.)"
+    },
+    "timeout": {
+      "type": "boolean"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Paths to produced files (.ql, .csv, .bqrs, .yaml)"
+    },
+    "fallback_reason": {
+      "type": ["string", "null"],
+      "description": "If status=degraded, why a stronger method was not used"
+    },
+    "limitations": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Known limitations of this stage execution"
+    }
+  },
+  "additionalProperties": false
+}

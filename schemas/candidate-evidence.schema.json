@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencode.ai/skills/codeql-variant-hunting/candidate-evidence.schema.json",
+  "title": "Candidate Evidence Chain",
+  "description": "Records what EVIDENCE each candidate obtained (E0-E5), not what stages executed.",
+  "type": "object",
+  "required": ["candidate_id", "seed_id", "location", "missing_invariant", "evidence_chain"],
+  "properties": {
+    "candidate_id": {
+      "type": "string"
+    },
+    "seed_id": {
+      "type": "string"
+    },
+    "location": {
+      "type": "object",
+      "required": ["file", "line"],
+      "properties": {
+        "file": {"type": "string"},
+        "line": {"type": "integer"},
+        "function": {"type": "string"}
+      }
+    },
+    "missing_invariant": {
+      "type": "string"
+    },
+    "evidence_chain": {
+      "type": "object",
+      "description": "Each level is null (not achieved) or {stage, method} (achieved by that stage+method).",
+      "properties": {
+        "E0": {"type": ["object", "null"], "properties": {"stage": {"type": "string"}, "method": {"type": "string"}}},
+        "E1": {"type": ["object", "null"], "properties": {"stage": {"type": "string"}, "method": {"type": "string"}}},
+        "E2": {"type": ["object", "null"], "properties": {"stage": {"type": "string"}, "method": {"type": "string"}}},
+        "E3": {"type": ["object", "null"], "properties": {"stage": {"type": "string"}, "method": {"type": "string"}}},
+        "E4a": {"type": ["object", "null"], "properties": {"stage": {"type": "string"}, "method": {"type": "string"}}},
+        "E4b": {"type": ["object", "null"], "properties": {"stage": {"type": "string"}, "method": {"type": "string"}}},
+        "E5": {"type": ["object", "null"], "properties": {"stage": {"type": "string"}, "method": {"type": "string"}}}
+      }
+    },
+    "evidence_limitations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["level", "reason"],
+        "properties": {
+          "level": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      },
+      "description": "For each evidence level not achieved, the reason why."
+    },
+    "classification": {
+      "enum": ["inventory_only", "exploratory", "static_candidate", "supported_static", "high_confidence_static", "path_confirmed", "confirmed"]
+    },
+    "deduplication": {
+      "type": "object",
+      "properties": {
+        "original_seed": {"type": "boolean"},
+        "known_advisory_or_fix": {"type": "string"},
+        "prior_candidate": {"type": "string"}
+      }
+    }
+  },
+  "additionalProperties": false
+}

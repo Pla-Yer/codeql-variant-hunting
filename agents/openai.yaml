@@ -1,0 +1,12 @@
+interface:
+  display_name: CodeQL Variant Hunt
+  short_description: Build and review tested CodeQL variant searches
+  default_prompt: Use $codeql-variant-hunt to turn this confirmed bug into staged,
+    tested CodeQL searches and evidence-backed variant candidates.
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true
