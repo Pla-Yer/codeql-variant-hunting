@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencode.ai/skills/codeql-variant-hunting/profile.schema.json",
+  "title": "profile",
+  "description": "",
+  "type": "object",
+  "required": [
+    "name",
+    "description",
+    "language",
+    "required_capabilities",
+    "source_model",
+    "sink_model",
+    "guard_model"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string",
+      "enum": [
+        "cpp"
+      ]
+    },
+    "required_capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "fallback_capabilities": {
+      "type": "object"
+    },
+    "source_model": {
+      "type": "object"
+    },
+    "sink_model": {
+      "type": "object"
+    },
+    "guard_model": {
+      "type": "object"
+    },
+    "variant_dimensions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false
+}

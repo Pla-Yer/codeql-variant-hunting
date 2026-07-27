@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencode.ai/skills/codeql-variant-hunting/capability-matrix.schema.json",
+  "title": "capability-matrix",
+  "type": "object",
+  "properties": {
+    "switch_case_scope": {
+      "type": "string",
+      "enum": [
+        "supported",
+        "unsupported",
+        "timeout"
+      ]
+    },
+    "local_taint_seed": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "timeout"
+      ]
+    },
+    "resolved_call_target_rate": {
+      "type": "number"
+    },
+    "irguards_dominance": {
+      "type": "string",
+      "enum": [
+        "supported",
+        "unsupported"
+      ]
+    },
+    "field_output_flow": {
+      "type": "string",
+      "enum": [
+        "supported",
+        "unsupported"
+      ]
+    },
+    "path_query_actual": {
+      "type": "string",
+      "enum": [
+        "supported",
+        "unsupported"
+      ]
+    }
+  }
+}
