@@ -32,16 +32,17 @@ Each stage must prove a specific fact. This document defines the fact, allowed m
 | Artifacts | `queries/q0/*.ql`, `results/q0*.csv`, stage-Q0.yaml |
 | On failure | Stop. Diagnose extraction or modeling |
 
-## Q1 — Source/Sink Inventory
+## Q1 — Source/Sink Inventory (Recall)
 
 | Item | Value |
 |------|-------|
-| Proves | All relevant sources and sinks in target files are enumerated |
+| Proves | All relevant sources and sinks enumerated — establishes the CANDIDATE SET |
 | Methods | AST/name/shape query (`FunctionCall.getTarget().getName()`) |
+| Recall principle | Rules are permissive — candidates do NOT silently disappear in later stages |
 | Scope | File-level recommended: `getEnclosingFunction().getLocation().getFile().getBaseName() in [...]` |
 | Artifacts | `queries/exploratory/q1-*.ql`, `results/q1.csv`, stage-Q1.yaml |
 | Evidence | All inventory items get `E1` in evidence_chain |
-| Note | Co-occurrence is acceptable; do NOT describe as flow. Guarded sources MUST also be found |
+| Disposition | All Q1 candidates enter the candidate set with disposition=unresolved |
 
 ## Q2 — Local Flow
 
@@ -63,11 +64,14 @@ Each stage must prove a specific fact. This document defines the fact, allowed m
 | Item | Value |
 |------|-------|
 | Proves | No effective guard blocks the sink, OR a guard exists and is proven safe |
-| Methods | `semmle.code.cpp.controlflow.IRGuards` + `GuardCondition` + basic-block dominance |
-| Requirements | Guard checks the SAME semantic value that reaches the sink; guard blocks (break/return) the failure branch; no mutation invalidates the proof |
-| Artifacts | `queries/high-confidence/q3-*.ql` or `hc-*.ql`, `results/q3.csv` or `hc.csv`, stage-Q3.yaml |
-| Evidence | Candidates with no effective guard get `E3` |
-| Hint only | Line-proximity (guard within N lines) is `E3` with LOW confidence. Must be labeled as limitation. Not a proof |
+| PRIMARY method | `GuardCondition.controls(sinkBlock, testIsTrue)` via IRGuards — proves sink only reachable when guard holds |
+| SUPPLEMENTARY | `Dominance.strictlyDominates(guardBlock, sinkBlock)` — all paths to sink go through guard |
+| DIAGNOSTIC | AST `sameCaseBlock` (case_scope_diag.qll) — diagnostic only, not a proof |
+| FALLBACK | Line-proximity — heuristic only, classification max=static_candidate |
+| Requirements | Guard checks the SAME semantic value that reaches the sink; guard blocks (break/return) the failure branch |
+| Artifacts | `queries/high-confidence/q3-*.ql`, `results/q3.csv`, stage-Q3.yaml |
+| Evidence | Candidates with no effective guard get `E3` with method indicating proof level |
+| Confidence | IRGuards/Dominance=proof; AST sameCaseBlock=bounded; line-proximity=heuristic |
 
 ## Q4a — Boundary Evidence
 

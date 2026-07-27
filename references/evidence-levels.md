@@ -36,6 +36,31 @@ evidence_limitations:
 
 Each level is either `null` (not achieved) or `{stage, method}` (achieved by that stage using that method). Unachieved levels (except E5 and E4b which are optional) must have a corresponding entry in `evidence_limitations` with a reason.
 
+## Confidence taxonomy
+
+Evidence methods map to confidence levels that cap the classification:
+
+| Confidence | Methods | Max classification |
+|------------|---------|-------------------|
+| heuristic | line_proximity | static_candidate |
+| bounded | variable_access | static_candidate |
+| proof | localFlow, localTaint, IRGuards_dominance, path_query_actual | high_confidence_static |
+| confirmed | runtime_PoC | confirmed |
+
+A candidate with E3 via line-proximity is at most `static_candidate`,
+NOT `high_confidence_static`, regardless of E2/E4a status.
+
+## Disposition tracking
+
+Each candidate has a final disposition:
+
+| Disposition | Requirement |
+|-------------|-------------|
+| promoted | E2(proof) + E3(proof) + E4a all achieved |
+| unresolved | Partial evidence, needs runtime validation |
+| excluded_with_proof | E3 achieved AND guard proven safe |
+| unsupported_by_database | Capability unavailable |
+
 ## Dependency rules
 
 - **E4b requires E2 and E3** — cannot have a path without local flow and guard assessment.

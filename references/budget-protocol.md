@@ -65,6 +65,32 @@ This is fast (seconds) and catches API errors without touching the DB. All smoke
 5. Do NOT attempt `DataFlow::Global<Config>` (global flow) unless local flow succeeded on scoped candidates.
 6. Use `--threads=0` for multi-core evaluation.
 
+## Relation-scale profiling (Phase 2 — partially documented)
+
+The true cost driver is not DB size but relation scale:
+
+```
+source_count × sink_count × function_control_flow_complexity
+```
+
+Before Q2, profile each target function:
+- function_statement_count
+- source_count (ReadUint64 calls)
+- sink_count (cache operation calls)
+- pair_upper_bound = source_count × sink_count
+- switch_case_count
+
+Decision matrix (Phase 2 fully implements):
+- pair_upper_bound ≤ 20 → full-function localTaint
+- 20 < pair ≤ 100 → per-pair localTaint (fix one source + one sink)
+- pair > 100 → variable-access (do NOT attempt localTaint)
+- any timeout → partial flow to locate propagation break, then decide
+
+## Partial flow debugging
+
+Use `DataFlow::PartialFlowGraph` when localTaint returns 0 or times out.
+Partial flow reveals where propagation stops, without running the full query.
+
 ## Performance anti-patterns
 
 | Anti-pattern | Problem | Fix |
