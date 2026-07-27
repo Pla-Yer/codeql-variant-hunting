@@ -21,7 +21,6 @@
 import cpp
 import semmle.code.cpp.dataflow.new.DataFlow
 import VariantModel
-import oh_ipc_case_scope
 
 from FunctionCall readCall, FunctionCall opCall, DataFlow::Node src, DataFlow::Node sink
 where
