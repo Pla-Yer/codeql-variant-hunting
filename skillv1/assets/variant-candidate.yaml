@@ -1,0 +1,28 @@
+schema_version: 2
+candidate_id: CANDIDATE-ID
+seed_id: SEED-ID
+location:
+  file: path/to/file.cpp
+  line: 0
+  function: qualified-function-name
+missing_invariant: description
+evidence_chain:
+  E0: {stage: R0, method: grep}
+  E1: {stage: Q1, method: AST-name-match}
+  E2: {stage: Q2, method: localFlow}
+  E3: null
+  E4a: {stage: Q4a, method: IPC-stub-AST}
+  E4b: null
+  E5: null
+evidence_limitations:
+  - level: E3
+    reason: "IRGuards not attempted; line-proximity used as hint only"
+  - level: E4b
+    reason: "Global flow not attempted"
+  - level: E5
+    reason: "No runtime reproduction"
+classification: exploratory
+deduplication:
+  original_seed: false
+  known_advisory_or_fix: unresolved
+  prior_candidate: unresolved

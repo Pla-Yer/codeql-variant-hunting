@@ -1,0 +1,6 @@
+name: oh-g2d-test-template
+version: 0.0.1
+extractor: cpp
+tests: .
+dependencies:
+  codeql/cpp-all: "*"
