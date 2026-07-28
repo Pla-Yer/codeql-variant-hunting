@@ -6,11 +6,39 @@ Each stage must prove a specific fact. This document defines the fact, allowed m
 
 | Item | Value |
 |------|-------|
-| Proves | CLI, packs, DB, and smoke queries are usable |
-| Methods | `codeql version`, `codeql resolve packs`, read DB YAML, `codeql query compile --check-only` on smoke queries |
-| Artifacts | `seed.yaml`, stage-P0.yaml |
-| Validation | All smoke queries in `references/codeql-compat/` compile-check pass |
+| Proves | CLI, packs, DB, smoke queries, and **database capabilities** are usable |
+| Methods | `codeql version`, `codeql resolve packs`, read DB YAML, `codeql query compile --check-only` on smoke queries, **`scripts/probe_capabilities.py`** |
+| Artifacts | `seed.yaml`, `stage-P0.yaml`, **`capabilities.yaml`** |
+| Validation | All smoke queries compile-check PASS; capability matrix generated |
 | On failure | Stop. Diagnose CLI/pack/DB issues before proceeding |
+| Capability matrix | `capabilities.yaml` records per-capability status (supported/unsupported/timeout). Subsequent stages read this to select implementation methods. |
+
+### Capability probing
+
+Run `scripts/probe_capabilities.py --db <db> --output capabilities.yaml` to generate the capability matrix:
+
+| Capability | Probe | What it tests |
+|-----------|-------|---------------|
+| `switch_case_scope` | `probe_switchcase_scope.ql` | Can `getEnclosingStmt+()` reach SwitchCase? |
+| `local_taint_seed` | `probe_localtaint_seed.ql` | Can localTaint complete on OnRemoteRequest? |
+| `resolved_call_target_rate` | `probe_resolved_call_rate.ql` | What % of FunctionCall.getTarget() resolves? |
+| `irguards_dominance` | `probe_irguards_dominance.ql` | Does GuardCondition.controls() produce results? |
+| `field_output_flow` | `probe_field_output_flow.ql` | Does localTaint trace through reference+field? |
+| `path_query_actual` | `probe_path_query_actual.ql` | Does a global path query produce real paths? |
+
+### Relation-scale profiling (before Q2)
+
+Run `scripts/profile_relation_scale.py --db <db> --output profiling.yaml` to profile target functions:
+
+| Metric | What it counts |
+|--------|---------------|
+| `source_count` | Source API calls per function |
+| `sink_count` | Sink API calls per function |
+| `pair_upper_bound` | source × sink (worst-case) |
+| `switch_case_count` | Switch case blocks per function |
+| `recommended_q2_method` | full_localTaint / per_pair_localTaint / variable_access |
+
+The decision matrix is documented in `references/budget-protocol.md`.
 
 ## R0 — Text Recall
 

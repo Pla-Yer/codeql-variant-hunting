@@ -65,31 +65,73 @@ This is fast (seconds) and catches API errors without touching the DB. All smoke
 5. Do NOT attempt `DataFlow::Global<Config>` (global flow) unless local flow succeeded on scoped candidates.
 6. Use `--threads=0` for multi-core evaluation.
 
-## Relation-scale profiling (Phase 2 — partially documented)
+## Relation-scale profiling (D3)
 
-The true cost driver is not DB size but relation scale:
+The true cost driver is not DB size but **relation scale**:
 
 ```
 source_count × sink_count × function_control_flow_complexity
 ```
 
-Before Q2, profile each target function:
-- function_statement_count
-- source_count (ReadUint64 calls)
-- sink_count (cache operation calls)
-- pair_upper_bound = source_count × sink_count
-- switch_case_count
+Before Q2, profile each target function using:
 
-Decision matrix (Phase 2 fully implements):
-- pair_upper_bound ≤ 20 → full-function localTaint
-- 20 < pair ≤ 100 → per-pair localTaint (fix one source + one sink)
-- pair > 100 → variable-access (do NOT attempt localTaint)
-- any timeout → partial flow to locate propagation break, then decide
+```bash
+python3 scripts/profile_relation_scale.py --db <db> --output profiling.yaml
+```
 
-## Partial flow debugging
+The profiling query (`references/capability-probes/profile_relation_scale.ql`) counts per function:
+- `statement_count` — total statements
+- `source_count` — source API calls (e.g., ReadUint64)
+- `sink_count` — sink API calls (e.g., cache operations)
+- `pair_upper_bound` — source × sink (worst-case Cartesian product)
+- `switch_case_count` — switch case blocks
 
-Use `DataFlow::PartialFlowGraph` when localTaint returns 0 or times out.
-Partial flow reveals where propagation stops, without running the full query.
+### Decision matrix
+
+| pair_upper_bound | Recommended Q2 method | Rationale |
+|-----------------|----------------------|-----------|
+| ≤ 20 | Full-function `localTaint` | Small enough for single-pass evaluation |
+| 21–100 | Per-pair `localTaint` | Fix one source + one sink per evaluation to avoid Cartesian explosion |
+| > 100 | `variable_access` (skip localTaint) | Too expensive; use degraded fallback directly |
+| Any timeout | Partial flow to locate break | Use `DataFlow::PartialFlowGraph` to find where propagation stops |
+
+### Per-pair localTaint strategy
+
+When `21 < pair ≤ 100`, scope each localTaint evaluation to a single source-sink pair:
+
+```ql
+// Fix one source and one sink
+from FunctionCall source, FunctionCall sink
+where
+  source.getLocation().getStartLine() = <specific_line> and
+  sink.getLocation().getStartLine() = <specific_line> and
+  TaintTracking::localTaint(
+    DataFlow::exprNode(source.getArgument(0)),
+    DataFlow::exprNode(sink.getArgument(0))
+  )
+```
+
+This avoids the Cartesian product explosion that causes full-function localTaint to time out.
+
+### Partial flow debugging
+
+When `localTaint` returns 0 or times out, use partial flow to locate where propagation stops:
+
+```ql
+import semmle.code.cpp.dataflow.new.DataFlow
+
+// Partial flow reveals propagation without running the full query
+from DataFlow::Node src, DataFlow::Node mid
+where
+  DataFlow::localFlow(src, mid)
+  // Check how far the source propagates
+select mid, "partial flow reached: " + mid.toString()
+```
+
+Partial flow is much cheaper than full localTaint because it doesn't try to reach the sink — it just shows where the source value travels. Use it to:
+1. Confirm the source is extracted correctly
+2. Find the last reachable node from the source
+3. Identify whether the gap is a cast, field access, or call boundary
 
 ## Performance anti-patterns
 
