@@ -78,10 +78,17 @@ predicate effectiveGuard(
     gc.controls(controlledBlock, testIsTrue) and
     sinkCall.getEnclosingStmt().getBasicBlock() = controlledBlock
   ) and
-  // Source (ReadUint64 arg) taints the guard's checked value, ensuring
-  // the guard examines the same semantic value that flows from source to sink
-  TaintTracking::localTaint(
-    DataFlow::exprNode(sourceCall.getArgument(0)),
-    DataFlow::exprNode(getGuardCheckedValue(gc))
+  // Source (ReadUint64 output via asDefiningArgument) taints the guard's
+  // checked value, ensuring the guard examines the same semantic value
+  // that flows from source to sink.
+  // FIX (v1.6.1): Use asDefiningArgument() for the ReadUint64 output value,
+  // not exprNode(getArgument(0)) which is the input value.
+  // See docs/probe-failure-analysis.md §3
+  exists(DataFlow::Node sourceOutput |
+    sourceOutput.asDefiningArgument() = sourceCall.getArgument(0) and
+    TaintTracking::localTaint(
+      sourceOutput,
+      DataFlow::exprNode(getGuardCheckedValue(gc))
+    )
   )
 }
