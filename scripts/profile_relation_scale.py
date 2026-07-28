@@ -16,6 +16,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -23,12 +25,77 @@ from pathlib import Path
 
 import yaml
 
+CODEQL_CACHE_LOCK = "db-cpp/default/cache/.lock"
+
+
+def _kill_java_orphans() -> None:
+    """Best-effort kill of leftover CodeQL Java engine processes.
+
+    `codeql query run` spawns a Java grandchild that survives when the CLI
+    launcher is killed by a plain timeout. The orphan holds the IMB disk-cache
+    lock and blocks re-runs. We kill such orphans by scanning /proc/*/comm
+    (pkill/ps hang under memory pressure)."""
+    proc_dir = Path("/proc")
+    for entry in proc_dir.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            comm = (entry / "comm").read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "java" in comm:
+            try:
+                os.kill(int(entry.name), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def clear_cache_lock(db: str) -> None:
+    """Remove a stale IMB cache lock so the query can start cleanly."""
+    lock = Path(db) / CODEQL_CACHE_LOCK
+    try:
+        lock.unlink(missing_ok=True)
+    except OSError:
+        pass
+
 
 def run_cmd(cmd: list[str], timeout: int | None = None) -> tuple[int, str, str]:
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return result.returncode, result.stdout, result.stderr
     except subprocess.TimeoutExpired:
+        return -1, "", f"TIMEOUT after {timeout}s"
+
+
+def run_query_cmd(cmd: list[str], timeout: int, db: str) -> tuple[int, str, str]:
+    """Run a query command in its own session; on timeout SIGKILL the whole
+    process group so the CodeQL Java engine cannot be orphaned holding the
+    cache lock. Returns (exit_code, stdout, stderr); -1 indicates a timeout."""
+    clear_cache_lock(db)
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, start_new_session=True,
+        )
+    except OSError as exc:
+        return 1, "", str(exc)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out, err
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            proc.communicate(timeout=10)
+        except Exception:
+            pass
+        _kill_java_orphans()
+        clear_cache_lock(db)
         return -1, "", f"TIMEOUT after {timeout}s"
 
 
@@ -73,14 +140,16 @@ def main() -> int:
         return 1
     print("  PASS")
 
-    # Run on DB
+    # Run on DB (own session; group-SIGKILL on timeout to avoid orphaned
+    # Java engine holding the IMB cache lock).
     print(f"Running profiling query on {args.db} (timeout={args.timeout}s)...")
     output_bqrs = "/tmp/profile_relation_scale.bqrs"
     start = time.time()
-    code, _, stderr = run_cmd(
+    code, _, stderr = run_query_cmd(
         ["codeql", "query", "run", "--database", args.db,
          "--output", output_bqrs, "--threads", "0", str(query_path)],
         timeout=args.timeout,
+        db=args.db,
     )
     elapsed = int(time.time() - start)
 

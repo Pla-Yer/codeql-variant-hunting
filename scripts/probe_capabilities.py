@@ -16,12 +16,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import yaml
+
+CODEQL_CACHE_LOCK = "db-cpp/default/cache/.lock"
 
 
 PROBE_KEY_MAP = {
@@ -43,6 +47,69 @@ def run_cmd(cmd: list[str], timeout: int | None = None) -> tuple[int, str, str]:
         return -1, "", f"TIMEOUT after {timeout}s"
 
 
+def _kill_java_orphans() -> None:
+    """Best-effort kill of leftover CodeQL Java engine processes.
+
+    `codeql query run` spawns a Java grandchild that survives when the CLI
+    launcher is killed by a plain timeout. The orphan holds the IMB disk-cache
+    lock and poisons every subsequent probe ("cache directory is already
+    locked by another running process"). We kill such orphans by scanning
+    /proc/*/comm (pkill/ps hang under memory pressure)."""
+    proc_dir = Path("/proc")
+    for entry in proc_dir.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            comm = (entry / "comm").read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "java" in comm:
+            try:
+                os.kill(int(entry.name), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def clear_cache_lock(db: str) -> None:
+    """Remove a stale IMB cache lock so the next probe can start cleanly."""
+    lock = Path(db) / CODEQL_CACHE_LOCK
+    try:
+        lock.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def run_probe_cmd(cmd: list[str], timeout: int) -> tuple[int, str, str]:
+    """Run a query command in its own session; on timeout SIGKILL the whole
+    process group so the CodeQL Java engine cannot be orphaned. Returns
+    (exit_code, stdout, stderr); -1 indicates a timeout."""
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, start_new_session=True,
+        )
+    except OSError as exc:
+        return 1, "", str(exc)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out, err
+    except subprocess.TimeoutExpired:
+        # Kill the entire process group (CLI launcher + Java grandchild).
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            proc.communicate(timeout=10)
+        except Exception:
+            pass
+        _kill_java_orphans()
+        return -1, "", f"TIMEOUT after {timeout}s"
+
+
 def compile_check(query_path: str) -> bool:
     """Compile-check a query. Returns True if it passes."""
     code, _, stderr = run_cmd(
@@ -59,10 +126,15 @@ def run_probe(db: str, query_path: str, timeout: int) -> tuple[str, int, str]:
     if not compile_check(query_path):
         return "compile_failed", 0, ""
 
-    # Run on DB
+    # Clear any stale IMB cache lock left by a previously-killed probe so this
+    # probe can acquire the cache cleanly.
+    clear_cache_lock(db)
+
+    # Run on DB in its own session; on timeout the whole process group
+    # (incl. the Java engine) is SIGKILLed to avoid orphan lock holders.
     output_bqrs = f"/tmp/probe_{Path(query_path).stem}.bqrs"
     start = time.time()
-    code, _, stderr = run_cmd(
+    code, _, stderr = run_probe_cmd(
         ["codeql", "query", "run", "--database", db,
          "--output", output_bqrs, "--threads", "0", query_path],
         timeout=timeout,
@@ -70,6 +142,8 @@ def run_probe(db: str, query_path: str, timeout: int) -> tuple[str, int, str]:
     elapsed = int(time.time() - start)
 
     if code == -1:
+        # A timed-out probe may leave the cache locked; clear it for the next.
+        clear_cache_lock(db)
         return "timeout", 0, ""
 
     if code != 0:
