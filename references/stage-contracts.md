@@ -126,13 +126,38 @@ The decision matrix is documented in `references/budget-protocol.md`.
 | Only attempt | After Q2 localFlow succeeds on scoped candidates. On large DBs, scope isSource/isSink to specific files |
 | Disposition | Q4b is optional — only adds E4b. If not achieved, candidate stays at current disposition |
 
-## Q5 — Semantic Expansion
+## Q5 — Completeness Challenge
 
 | Item | Value |
 |------|-------|
-| Proves | Sibling APIs with same ownership semantics are enumerated |
-| Methods | grep + AST + type/member shape. Review semantics before adding as source/sink |
-| Artifacts | stage-Q5.yaml, sibling-inventory (in ledger or separate file) |
+| Proves | The current source/sink/guard model has no gaps — adversarial check, not a summary |
+| Methods | 5 sub-queries (q5a-q5e) that challenge the model |
+| Artifacts | `patterns/<pattern>/q5a-*.ql` through `q5e-*.ql`, `results/q5.csv`, stage-Q5.yaml |
+| Evidence | Q5 results are inventory additions, not evidence promotion |
+
+### Q5 sub-queries
+
+| Query | What it challenges |
+|-------|-------------------|
+| q5a-unclassified-sinks | Calls with ReadUint64'd arg NOT in sink list — missed sinks |
+| q5b-unknown-consumers | Functions accepting uint64_t called from stubs — unrecognized cache classes |
+| q5c-guard-asymmetry | Same sink guarded in one stub but not another — missing guards |
+| q5d-alternative-flow-shapes | Source→sink via field/cast/alias — shapes Q2 may miss |
+| q5e-new-stub-discovery | IPC stubs outside target file list — uncovered entry points |
+
+### Q5 delta report format
+
+```yaml
+model_coverage:
+  sinks_covered: <count from isCacheOperationCall>
+  sinks_potentially_missing: <count from q5a>
+  guard_asymmetries: <count from q5c>
+  unmodeled_flow_shapes: <count from q5d>
+  new_stubs_discovered: <count from q5e>
+recommendations:
+  - "Add <function> to sink list (found in q5a)"
+  - "Add guard to <file>:<line> (found in q5c — guarded in <other_file>)"
+```
 
 ## A6 — Assemble
 
