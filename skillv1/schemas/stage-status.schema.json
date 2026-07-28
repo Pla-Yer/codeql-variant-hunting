@@ -1,48 +1,91 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://opencode.ai/skills/codeql-variant-hunting/stage-status.schema.json",
-  "title": "Stage Execution Status",
-  "description": "Records what a stage EXECUTED (method, scope, runtime), not what each candidate obtained.",
+  "title": "stage-status",
+  "description": "",
   "type": "object",
-  "required": ["stage", "status", "method", "artifacts"],
+  "required": [
+    "stage",
+    "status",
+    "method",
+    "artifacts"
+  ],
   "properties": {
     "stage": {
-      "enum": ["P0", "R0", "Q0", "Q1", "Q2", "Q3", "Q4a", "Q4b", "Q5", "A6"]
+      "type": "string",
+      "enum": [
+        "P0",
+        "R0",
+        "Q0",
+        "Q1",
+        "Q2",
+        "Q3",
+        "Q4a",
+        "Q4b",
+        "Q5",
+        "A6",
+        "V7"
+      ]
     },
     "status": {
-      "enum": ["complete", "degraded", "blocked", "not_applicable"]
+      "type": "string",
+      "enum": [
+        "complete",
+        "degraded",
+        "blocked",
+        "not_applicable"
+      ]
     },
     "method": {
-      "type": "string",
-      "description": "Primary method used, e.g. localFlow, localTaint, AST-name-match, grep, IRGuards"
+      "type": "string"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "scope": {
-      "type": "string",
-      "description": "Evaluation scope, e.g. file-level, function-level, full-DB"
+      "type": "string"
     },
     "runtime_seconds": {
       "type": "number"
     },
     "result_count": {
-      "type": "integer",
-      "description": "Number of distinct results (source/sink pairs, candidates found, etc.)"
+      "type": "integer"
     },
     "timeout": {
       "type": "boolean"
     },
-    "artifacts": {
-      "type": "array",
-      "items": {"type": "string"},
-      "description": "Paths to produced files (.ql, .csv, .bqrs, .yaml)"
-    },
     "fallback_reason": {
-      "type": ["string", "null"],
-      "description": "If status=degraded, why a stronger method was not used"
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "limitations": {
       "type": "array",
-      "items": {"type": "string"},
-      "description": "Known limitations of this stage execution"
+      "items": {
+        "type": "string"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "capabilities": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "profiling": {
+      "type": [
+        "object",
+        "null"
+      ]
     }
   },
   "additionalProperties": false

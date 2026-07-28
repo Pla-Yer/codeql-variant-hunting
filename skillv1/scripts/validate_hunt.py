@@ -77,6 +77,9 @@ def find_candidate_files(hunt_dir: Path) -> list[dict]:
     if not cand_dir.exists():
         return candidates
     for p in sorted(cand_dir.glob("*.yaml")):
+        # Skip template files
+        if "template" in p.stem.lower() or p.name.endswith(".template.yaml"):
+            continue
         data = load_yaml(p)
         if data:
             data["_file"] = str(p)
@@ -194,6 +197,115 @@ def check_evidence_chain(candidates: list, errors: list, warnings: list):
                     )
 
 
+# Proof-level methods (from canonical-model.yaml confidence_taxonomy)
+PROOF_METHODS = {"localFlow", "localTaint", "IRGuards_dominance", "path_query_actual"}
+
+
+def _is_proof_method(evidence_entry: dict | None) -> bool:
+    """Check if an evidence chain entry uses a proof-level method."""
+    if evidence_entry is None or not isinstance(evidence_entry, dict):
+        return False
+    method = evidence_entry.get("method", "")
+    return method in PROOF_METHODS
+
+
+def check_disposition(candidates: list, errors: list, warnings: list):
+    """Check disposition consistency with evidence chain."""
+    for c in candidates:
+        cid = c.get("candidate_id", "?")
+        disposition = c.get("disposition")
+        chain = c.get("evidence_chain", {})
+
+        if disposition is None:
+            warnings.append(f"{cid}: no disposition field (recommended)")
+            continue
+
+        if disposition == "promoted":
+            for level in ["E2", "E3", "E4a"]:
+                if chain.get(level) is None:
+                    errors.append(
+                        f"{cid}: disposition=promoted but {level} not achieved"
+                    )
+            # E2 and E3 must be proof-level
+            if not _is_proof_method(chain.get("E2")):
+                errors.append(
+                    f"{cid}: disposition=promoted but E2 method is not proof-level "
+                    f"(got: {chain.get('E2', {}).get('method', 'none') if isinstance(chain.get('E2'), dict) else 'none'})"
+                )
+            if not _is_proof_method(chain.get("E3")):
+                errors.append(
+                    f"{cid}: disposition=promoted but E3 method is not proof-level "
+                    f"(got: {chain.get('E3', {}).get('method', 'none') if isinstance(chain.get('E3'), dict) else 'none'})"
+                )
+
+        elif disposition == "excluded_with_proof":
+            if chain.get("E3") is None:
+                errors.append(
+                    f"{cid}: disposition=excluded_with_proof but E3 not achieved"
+                )
+            elif not _is_proof_method(chain.get("E3")):
+                errors.append(
+                    f"{cid}: disposition=excluded_with_proof but E3 method is not proof-level "
+                    f"(got: {chain.get('E3', {}).get('method', 'none') if isinstance(chain.get('E3'), dict) else 'none'})"
+                )
+
+        elif disposition == "unsupported_by_database":
+            limitations = {l["level"]: l["reason"]
+                           for l in c.get("evidence_limitations", [])}
+            has_capability_issue = any(
+                "capability" in reason.lower() or "unsupported" in reason.lower()
+                for reason in limitations.values()
+            )
+            if not has_capability_issue:
+                warnings.append(
+                    f"{cid}: disposition=unsupported_by_database but no "
+                    "capability-related limitation recorded"
+                )
+
+
+def check_confidence_taxonomy(candidates: list, model: dict, errors: list, warnings: list):
+    """Check that classification doesn't exceed confidence level cap."""
+    ct = model.get("confidence_taxonomy", {})
+    method_caps: dict[str, str] = {}
+    for level_name, level_def in ct.items():
+        max_cls = level_def.get("max_classification", "confirmed")
+        for method in level_def.get("methods", []):
+            method_caps[method] = max_cls
+
+    cls_order = ["inventory_only", "exploratory", "static_candidate",
+                 "supported_static", "high_confidence_static",
+                 "path_confirmed", "confirmed"]
+    cls_rank = {c: i for i, c in enumerate(cls_order)}
+
+    for c in candidates:
+        cid = c.get("candidate_id", "?")
+        classification = c.get("classification")
+        chain = c.get("evidence_chain", {})
+
+        if classification is None:
+            continue
+
+        e3 = chain.get("E3")
+        if e3 and isinstance(e3, dict):
+            method = e3.get("method", "")
+            cap = method_caps.get(method)
+            if cap and cls_rank.get(classification, 0) > cls_rank.get(cap, 0):
+                errors.append(
+                    f"{cid}: classification={classification} but E3 method={method} "
+                    f"caps at {cap}"
+                )
+
+        e2 = chain.get("E2")
+        if e2 and isinstance(e2, dict):
+            method = e2.get("method", "")
+            cap = method_caps.get(method)
+            if cap and cls_rank.get(classification, 0) > cls_rank.get(cap, 0):
+                errors.append(
+                    f"{cid}: classification={classification} but E2 method={method} "
+                    f"caps at {cap}"
+                )
+
+
 def check_cross_counts(candidates: list, stages: dict, errors: list, warnings: list):
     """Cross-check: candidates with E2 should be <= Q2 result_count."""
     for level, stage_name in [("E1", "Q1"), ("E2", "Q2"), ("E3", "Q3")]:
@@ -252,6 +364,10 @@ def main():
     stage_schema = load_schema("stage-status.schema.json")
     candidate_schema = load_schema("candidate-evidence.schema.json")
 
+    # Load canonical model for confidence taxonomy definitions
+    model_path = SCHEMA_DIR / "canonical-model.yaml"
+    model = load_yaml(model_path) if model_path.exists() else {}
+
     # Load stages
     stages = find_stage_files(hunt_dir)
     if not stages:
@@ -281,6 +397,8 @@ def main():
     check_evidence_chain(candidates, errors, warnings)
     check_cross_counts(candidates, stages, errors, warnings)
     check_path_queries(stages, hunt_dir, errors, warnings)
+    check_disposition(candidates, errors, warnings)
+    check_confidence_taxonomy(candidates, model, errors, warnings)
 
     # Output report
     report = {

@@ -1,0 +1,3 @@
+| test.cpp:5:13:5:60 | reinterpret_cast<const int *>... | test.cpp:5:43:5:57 | call to ReadUnpadBuffer | ReadUnpadBuffer | call to ReadUnpadBuffer | const int * | local-taint-to-dereferenced-reinterpret-cast |
+| test.cpp:11:13:11:48 | reinterpret_cast<const int *>... | test.cpp:10:25:10:39 | call to ReadUnpadBuffer | ReadUnpadBuffer | bytes | const int * | local-taint-to-dereferenced-reinterpret-cast |
+| test.cpp:18:13:18:49 | reinterpret_cast<const int *>... | test.cpp:16:25:16:39 | call to ReadUnpadBuffer | ReadUnpadBuffer | second | const int * | local-taint-to-dereferenced-reinterpret-cast |

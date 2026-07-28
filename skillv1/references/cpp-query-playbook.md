@@ -135,6 +135,38 @@ Treat `empty()`, `size()`, `min`, early return, assertion, and helper validators
 
 For multi-container invariants, validate the complete relation. A check on `A.size()` does not prove `B[i]` safe, and individual upper bounds do not prove a product or sum fits `C`.
 
+### Q3 guard analysis (updated: IRGuards primary)
+
+#### Primary method: GuardCondition.controls()
+
+```ql
+import semmle.code.cpp.controlflow.IRGuards
+
+// Find GuardConditions that control the sink's basic block
+from GuardCondition gc, BasicBlock sinkBlock, boolean testIsTrue
+where gc.controls(sinkBlock, testIsTrue)
+select gc, sinkBlock, testIsTrue
+```
+
+`GuardCondition.controls(BasicBlock controlled, boolean testIsTrue)` holds if
+all paths to `controlled` go via the `testIsTrue` edge. This proves the sink
+is only reachable when the guard evaluates to a specific value.
+
+#### Supplementary: Dominance
+
+```ql
+import semmle.code.cpp.controlflow.Dominance
+
+// Prove all paths to sink go through guard
+strictlyDominates(guardBlock, sinkBlock)
+```
+
+#### When IRGuards is unavailable
+
+Fall back to:
+1. AST sameCaseBlock (case_scope_diag.qll) — diagnostic, not proof
+2. Line-proximity — heuristic only, classification max=static_candidate
+
 ### Q4: global path
 
 Define narrow sources and sinks first. Add flow summaries for project wrappers and barriers for successful validation or fail-closed returns. Produce a path query when reviewers need reachability evidence.

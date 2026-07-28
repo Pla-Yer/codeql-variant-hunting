@@ -1,0 +1,24 @@
+name: raw-byte-dereference
+description: >-
+  Raw-byte read from IPC Parcel or buffer flows to a dereferenced
+  reinterpret_cast, where the destination type and buffer representation
+  may be incompatible. Seed pattern: NinePatch rect-types deserialization.
+language: cpp
+required_capabilities:
+  - local_taint
+fallback_capabilities:
+  local_taint: variable_access
+source_model:
+  family: "Parcel::ReadUnpadBuffer / MessageParcel::Read*"
+  shape: "raw-byte-read-return"
+  function_names: ["ReadUnpadBuffer", "ReadUint64"]
+sink_model:
+  family: "dereferenced reinterpret_cast"
+  shape: "*reinterpret_cast<T*>(rawBytes)"
+guard_model:
+  family: "size / length / type validation"
+  effective_when: "guard checks buffer size >= sizeof(T) before dereference"
+variant_dimensions:
+  - renamed read wrappers
+  - declaration initializers and multi-hop local propagation
+  - sibling generic deserializers and concrete type instantiations

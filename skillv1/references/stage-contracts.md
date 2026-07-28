@@ -6,11 +6,39 @@ Each stage must prove a specific fact. This document defines the fact, allowed m
 
 | Item | Value |
 |------|-------|
-| Proves | CLI, packs, DB, and smoke queries are usable |
-| Methods | `codeql version`, `codeql resolve packs`, read DB YAML, `codeql query compile --check-only` on smoke queries |
-| Artifacts | `seed.yaml`, stage-P0.yaml |
-| Validation | All smoke queries in `references/codeql-compat/` compile-check pass |
+| Proves | CLI, packs, DB, smoke queries, and **database capabilities** are usable |
+| Methods | `codeql version`, `codeql resolve packs`, read DB YAML, `codeql query compile --check-only` on smoke queries, **`scripts/probe_capabilities.py`** |
+| Artifacts | `seed.yaml`, `stage-P0.yaml`, **`capabilities.yaml`** |
+| Validation | All smoke queries compile-check PASS; capability matrix generated |
 | On failure | Stop. Diagnose CLI/pack/DB issues before proceeding |
+| Capability matrix | `capabilities.yaml` records per-capability status (supported/unsupported/timeout). Subsequent stages read this to select implementation methods. |
+
+### Capability probing
+
+Run `scripts/probe_capabilities.py --db <db> --output capabilities.yaml` to generate the capability matrix:
+
+| Capability | Probe | What it tests |
+|-----------|-------|---------------|
+| `switch_case_scope` | `probe_switchcase_scope.ql` | Can `getEnclosingStmt+()` reach SwitchCase? |
+| `local_taint_seed` | `probe_localtaint_seed.ql` | Can localTaint complete on OnRemoteRequest? |
+| `resolved_call_target_rate` | `probe_resolved_call_rate.ql` | What % of FunctionCall.getTarget() resolves? |
+| `irguards_dominance` | `probe_irguards_dominance.ql` | Does GuardCondition.controls() produce results? |
+| `field_output_flow` | `probe_field_output_flow.ql` | Does localTaint trace through reference+field? |
+| `path_query_actual` | `probe_path_query_actual.ql` | Does a global path query produce real paths? |
+
+### Relation-scale profiling (before Q2)
+
+Run `scripts/profile_relation_scale.py --db <db> --output profiling.yaml` to profile target functions:
+
+| Metric | What it counts |
+|--------|---------------|
+| `source_count` | Source API calls per function |
+| `sink_count` | Sink API calls per function |
+| `pair_upper_bound` | source × sink (worst-case) |
+| `switch_case_count` | Switch case blocks per function |
+| `recommended_q2_method` | full_localTaint / per_pair_localTaint / variable_access |
+
+The decision matrix is documented in `references/budget-protocol.md`.
 
 ## R0 — Text Recall
 
@@ -32,16 +60,17 @@ Each stage must prove a specific fact. This document defines the fact, allowed m
 | Artifacts | `queries/q0/*.ql`, `results/q0*.csv`, stage-Q0.yaml |
 | On failure | Stop. Diagnose extraction or modeling |
 
-## Q1 — Source/Sink Inventory
+## Q1 — Source/Sink Inventory (Recall)
 
 | Item | Value |
 |------|-------|
-| Proves | All relevant sources and sinks in target files are enumerated |
+| Proves | All relevant sources and sinks enumerated — establishes the CANDIDATE SET |
 | Methods | AST/name/shape query (`FunctionCall.getTarget().getName()`) |
+| Recall principle | Rules are permissive — candidates do NOT silently disappear in later stages |
 | Scope | File-level recommended: `getEnclosingFunction().getLocation().getFile().getBaseName() in [...]` |
 | Artifacts | `queries/exploratory/q1-*.ql`, `results/q1.csv`, stage-Q1.yaml |
 | Evidence | All inventory items get `E1` in evidence_chain |
-| Note | Co-occurrence is acceptable; do NOT describe as flow. Guarded sources MUST also be found |
+| Disposition | All Q1 candidates enter the candidate set with disposition=unresolved |
 
 ## Q2 — Local Flow
 
@@ -57,17 +86,22 @@ Each stage must prove a specific fact. This document defines the fact, allowed m
 | Artifacts | `queries/exploratory/q2-*.ql`, `results/q2.csv`, stage-Q2.yaml |
 | Evidence | Matched candidates get `E2` |
 | Degraded | If localTaint times out: record `fallback_reason`, use variable-access, document limitations (misses field access, cast, multi-hop) |
+| Disposition | Q2 only PROMOTES evidence (E2) — candidates do NOT disappear if E2 is not achieved |
 
 ## Q3 — Guard Proof
 
 | Item | Value |
 |------|-------|
 | Proves | No effective guard blocks the sink, OR a guard exists and is proven safe |
-| Methods | `semmle.code.cpp.controlflow.IRGuards` + `GuardCondition` + basic-block dominance |
-| Requirements | Guard checks the SAME semantic value that reaches the sink; guard blocks (break/return) the failure branch; no mutation invalidates the proof |
-| Artifacts | `queries/high-confidence/q3-*.ql` or `hc-*.ql`, `results/q3.csv` or `hc.csv`, stage-Q3.yaml |
-| Evidence | Candidates with no effective guard get `E3` |
-| Hint only | Line-proximity (guard within N lines) is `E3` with LOW confidence. Must be labeled as limitation. Not a proof |
+| PRIMARY method | `GuardCondition.controls(sinkBlock, testIsTrue)` via IRGuards — proves sink only reachable when guard holds |
+| SUPPLEMENTARY | `Dominance.strictlyDominates(guardBlock, sinkBlock)` — all paths to sink go through guard |
+| DIAGNOSTIC | AST `sameCaseBlock` (case_scope_diag.qll) — diagnostic only, not a proof |
+| FALLBACK | Line-proximity — heuristic only, classification max=static_candidate |
+| Requirements | Guard checks the SAME semantic value that reaches the sink; guard blocks (break/return) the failure branch |
+| Artifacts | `queries/high-confidence/q3-*.ql`, `results/q3.csv`, stage-Q3.yaml |
+| Evidence | Candidates with no effective guard get `E3` with method indicating proof level |
+| Confidence | IRGuards/Dominance=proof; AST sameCaseBlock=bounded; line-proximity=heuristic |
+| Disposition | Q3 only PROMOTES evidence (E3) — candidates do NOT disappear if E3 is not achieved. If guard proven safe, disposition=excluded_with_proof |
 
 ## Q4a — Boundary Evidence
 
@@ -77,6 +111,7 @@ Each stage must prove a specific fact. This document defines the fact, allowed m
 | Methods | AST (source is in IPC stub / Parcel read / deserialization), call-slice, project knowledge model |
 | Artifacts | stage-Q4a.yaml |
 | Evidence | Candidates with confirmed trust boundary get `E4a` |
+| Disposition | Q4a only PROMOTES evidence (E4a) — candidates do NOT disappear if E4a is not achieved |
 
 ## Q4b — Path Proof (optional, expensive)
 
@@ -89,14 +124,40 @@ Each stage must prove a specific fact. This document defines the fact, allowed m
 | Artifacts | `queries/high-confidence/q4-*.ql`, `results/q4.bqrs`, stage-Q4b.yaml |
 | Evidence | Candidates with CodeQL path get `E4b` |
 | Only attempt | After Q2 localFlow succeeds on scoped candidates. On large DBs, scope isSource/isSink to specific files |
+| Disposition | Q4b is optional — only adds E4b. If not achieved, candidate stays at current disposition |
 
-## Q5 — Semantic Expansion
+## Q5 — Completeness Challenge
 
 | Item | Value |
 |------|-------|
-| Proves | Sibling APIs with same ownership semantics are enumerated |
-| Methods | grep + AST + type/member shape. Review semantics before adding as source/sink |
-| Artifacts | stage-Q5.yaml, sibling-inventory (in ledger or separate file) |
+| Proves | The current source/sink/guard model has no gaps — adversarial check, not a summary |
+| Methods | 5 sub-queries (q5a-q5e) that challenge the model |
+| Artifacts | `patterns/<pattern>/q5a-*.ql` through `q5e-*.ql`, `results/q5.csv`, stage-Q5.yaml |
+| Evidence | Q5 results are inventory additions, not evidence promotion |
+
+### Q5 sub-queries
+
+| Query | What it challenges |
+|-------|-------------------|
+| q5a-unclassified-sinks | Calls with ReadUint64'd arg NOT in sink list — missed sinks |
+| q5b-unknown-consumers | Functions accepting uint64_t called from stubs — unrecognized cache classes |
+| q5c-guard-asymmetry | Same sink guarded in one stub but not another — missing guards |
+| q5d-alternative-flow-shapes | Source→sink via field/cast/alias — shapes Q2 may miss |
+| q5e-new-stub-discovery | IPC stubs outside target file list — uncovered entry points |
+
+### Q5 delta report format
+
+```yaml
+model_coverage:
+  sinks_covered: <count from isCacheOperationCall>
+  sinks_potentially_missing: <count from q5a>
+  guard_asymmetries: <count from q5c>
+  unmodeled_flow_shapes: <count from q5d>
+  new_stubs_discovered: <count from q5e>
+recommendations:
+  - "Add <function> to sink list (found in q5a)"
+  - "Add guard to <file>:<line> (found in q5c — guarded in <other_file>)"
+```
 
 ## A6 — Assemble
 
