@@ -1,5 +1,14 @@
 # codeql-variant-hunting Skill v1.6 Improvement Plan
 
+> **STATUS: ALL PHASES COMPLETE — READY FOR SYNC (2026-07-28)**
+>
+> - Phase 1 (D1+D4): 10 tasks, 11 commits — core/profile split + canonical model ✅
+> - Phase 2 (D2+D3): 6 tasks, 5 commits — capability probing + relation-scale budget ✅
+> - Phase 3 (D5+D6): 5 tasks, 4 commits — recall/proof separation + Q5 completeness ✅
+> - Phase 4 (orchestrator): 3 tasks, 1 commit — run_hunt.py sole entry point ✅
+> - Total: 24 tasks, 25 commits, 134 files, final review READY FOR SYNC
+> - Design record: `DESIGN-DOC.md`
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Restructure the codeql-variant-hunting skill from a monolith where protocol, vulnerability semantics, and database capability assumptions are coupled, into a layered architecture: core protocol + pattern profiles + capability probing, so that variant hunts are reproducible across agents and databases.
