@@ -24,6 +24,16 @@ from pathlib import Path
 import yaml
 
 
+PROBE_KEY_MAP = {
+    "probe_switchcase_scope": "switch_case_scope",
+    "probe_localtaint_seed": "local_taint_seed",
+    "probe_resolved_call_rate": "resolved_call_target_rate",
+    "probe_irguards_dominance": "irguards_dominance",
+    "probe_field_output_flow": "field_output_flow",
+    "probe_path_query_actual": "path_query_actual",
+}
+
+
 def run_cmd(cmd: list[str], timeout: int | None = None) -> tuple[int, str, str]:
     """Run a command, return (exit_code, stdout, stderr)."""
     try:
@@ -142,7 +152,7 @@ def main() -> int:
     probe_results = {}
 
     for probe_path in probes:
-        probe_name = probe_path.stem.replace("probe_", "")
+        probe_name = PROBE_KEY_MAP.get(probe_path.stem, probe_path.stem.replace("probe_", ""))
         print(f"  [{probe_name}] ", end="", flush=True)
 
         status, count = run_probe(args.db, str(probe_path), args.timeout)
@@ -166,7 +176,10 @@ def main() -> int:
             except Exception:
                 capabilities["resolved_call_target_rate"] = 0.0
         else:
-            capabilities[probe_name] = cap_value
+            if probe_name == "resolved_call_target_rate":
+                capabilities[probe_name] = 0.0
+            else:
+                capabilities[probe_name] = cap_value
 
         probe_results[probe_name] = {
             "status": status,
