@@ -10,6 +10,24 @@
  * Guard family:  ExtractPid / IsValidCallingPid
  */
 import cpp
+import semmle.code.cpp.dataflow.new.DataFlow
+
+// ---------- DataFlow source model ----------
+// ReadUint64(uint64_t& v) writes v by non-const reference. The output
+// value (post-call) is the attacker-controlled uint64 we need to track.
+// Use asDefiningArgument() — NOT asExpr() — because the source is the
+// value written BY the call, not the value passed TO the call.
+// See: docs/probe-failure-analysis.md §3
+
+/** A DataFlow::Node representing the value written by ReadUint64 to
+ *  its reference parameter. This is the correct source node for
+ *  dataflow/taint queries — the output value, not the input value. */
+predicate isReadUint64Output(DataFlow::Node n) {
+  exists(FunctionCall fc |
+    isReadUint64Call(fc) and
+    n.asDefiningArgument() = fc.getArgument(0)
+  )
+}
 
 // ---------- Q0 seed anchor ----------
 // These placeholders are replaced by init_hunt.py during workspace initialization.

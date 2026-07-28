@@ -1,20 +1,24 @@
 /**
  * Capability probe: SwitchCase scope.
  *
- * Tests whether getEnclosingStmt+() can traverse from a statement
- * inside a switch case to the enclosing SwitchCase. If this returns
- * 0 results on the target DB, sameCaseBlock-based guard scoping is
- * unsupported and Q3 must fall back to IRGuards or line-proximity.
+ * Tests whether SwitchCase instances exist in OnRemote* functions
+ * and are reachable via AST traversal. Uses a top-down traversal
+ * (SwitchStmt → SwitchCase) instead of bottom-up (Stmt → SwitchCase)
+ * which failed on build-mode DBs.
+ *
+ * FIX (v1.6.1): Changed from bottom-up getEnclosingStmt+() to
+ * top-down traversal via SwitchStmt.getAChild*(). See
+ * docs/probe-failure-analysis.md §2.1.
  *
  * @kind table
  * @id probe/switchcase-scope
  */
 import cpp
 
-from SwitchCase sc, Stmt s
+from SwitchStmt ss, SwitchCase sc
 where
-  sc.getEnclosingFunction().getName().matches("OnRemote%") and
-  s.getEnclosingStmt+() = sc
+  ss.getEnclosingFunction().getName().matches("OnRemote%") and
+  sc.getEnclosingStmt*() = ss
 select
   sc.getLocation().getFile().getBaseName(),
   sc.getLocation().getStartLine(),
