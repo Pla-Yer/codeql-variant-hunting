@@ -140,6 +140,11 @@ completion:
 
 
 def main() -> int:
+    import sys
+    print("WARNING: init_cpp_hunt.py is deprecated. Use init_hunt.py instead.",
+          file=sys.stderr)
+    print("  Example: python3 scripts/init_hunt.py --pattern ipc-ownership-guard ...",
+          file=sys.stderr)
     args = parse_args()
     if not PACK_NAME.fullmatch(args.pack_name):
         raise SystemExit(
