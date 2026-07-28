@@ -52,12 +52,12 @@ def compile_check(query_path: str) -> bool:
     return code == 0
 
 
-def run_probe(db: str, query_path: str, timeout: int) -> tuple[str, int]:
-    """Run a probe query on the DB. Returns (status, result_count).
+def run_probe(db: str, query_path: str, timeout: int) -> tuple[str, int, str]:
+    """Run a probe query on the DB. Returns (status, result_count, csv_path).
     status is 'ok', 'timeout', 'error', or 'compile_failed'."""
     # Compile check first
     if not compile_check(query_path):
-        return "compile_failed", 0
+        return "compile_failed", 0, ""
 
     # Run on DB
     output_bqrs = f"/tmp/probe_{Path(query_path).stem}.bqrs"
@@ -70,10 +70,10 @@ def run_probe(db: str, query_path: str, timeout: int) -> tuple[str, int]:
     elapsed = int(time.time() - start)
 
     if code == -1:
-        return "timeout", 0
+        return "timeout", 0, ""
 
     if code != 0:
-        return "error", 0
+        return "error", 0, ""
 
     # Decode results
     output_csv = output_bqrs.replace(".bqrs", ".csv")
@@ -89,19 +89,12 @@ def run_probe(db: str, query_path: str, timeout: int) -> tuple[str, int]:
     except FileNotFoundError:
         count = 0
 
-    # Clean up
-    try:
-        Path(output_bqrs).unlink(missing_ok=True)
-        Path(output_csv).unlink(missing_ok=True)
-    except Exception:
-        pass
-
-    return "ok", count
+    return "ok", count, output_csv
 
 
 def determine_capability(probe_name: str, status: str, count: int) -> str:
     """Map probe result to a capability value."""
-    if probe_name == "resolved_call_rate":
+    if probe_name == "resolved_call_target_rate":
         # Special case: count is a percentage (from the query's computed value)
         # The query returns total, resolved, percentage as strings
         # We store the rate as a number
@@ -155,13 +148,11 @@ def main() -> int:
         probe_name = PROBE_KEY_MAP.get(probe_path.stem, probe_path.stem.replace("probe_", ""))
         print(f"  [{probe_name}] ", end="", flush=True)
 
-        status, count = run_probe(args.db, str(probe_path), args.timeout)
+        status, count, csv_path = run_probe(args.db, str(probe_path), args.timeout)
         cap_value = determine_capability(probe_name, status, count)
 
-        # For resolved_call_rate, extract the actual rate from CSV
-        if probe_name == "resolved_call_rate" and status == "ok" and count > 0:
-            # Re-read the CSV to get the rate
-            csv_path = f"/tmp/probe_{probe_path.stem}.csv"
+        # For resolved_call_target_rate, extract the actual rate from CSV
+        if probe_name == "resolved_call_target_rate" and status == "ok" and count > 0:
             try:
                 with open(csv_path) as f:
                     lines = f.readlines()
@@ -175,11 +166,24 @@ def main() -> int:
                         capabilities["resolved_call_target_rate"] = round(rate, 4)
             except Exception:
                 capabilities["resolved_call_target_rate"] = 0.0
+            finally:
+                try:
+                    Path(csv_path).unlink(missing_ok=True)
+                except Exception:
+                    pass
         else:
             if probe_name == "resolved_call_target_rate":
                 capabilities[probe_name] = 0.0
             else:
                 capabilities[probe_name] = cap_value
+
+        # Clean up probe output files
+        try:
+            if csv_path:
+                Path(csv_path).unlink(missing_ok=True)
+                Path(csv_path.replace(".csv", ".bqrs")).unlink(missing_ok=True)
+        except Exception:
+            pass
 
         probe_results[probe_name] = {
             "status": status,
