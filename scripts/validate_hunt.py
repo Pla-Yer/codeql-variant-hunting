@@ -197,6 +197,18 @@ def check_evidence_chain(candidates: list, errors: list, warnings: list):
                     )
 
 
+# Proof-level methods (from canonical-model.yaml confidence_taxonomy)
+PROOF_METHODS = {"localFlow", "localTaint", "IRGuards_dominance", "path_query_actual"}
+
+
+def _is_proof_method(evidence_entry: dict | None) -> bool:
+    """Check if an evidence chain entry uses a proof-level method."""
+    if evidence_entry is None or not isinstance(evidence_entry, dict):
+        return False
+    method = evidence_entry.get("method", "")
+    return method in PROOF_METHODS
+
+
 def check_disposition(candidates: list, errors: list, warnings: list):
     """Check disposition consistency with evidence chain."""
     for c in candidates:
@@ -214,11 +226,27 @@ def check_disposition(candidates: list, errors: list, warnings: list):
                     errors.append(
                         f"{cid}: disposition=promoted but {level} not achieved"
                     )
+            # E2 and E3 must be proof-level
+            if not _is_proof_method(chain.get("E2")):
+                errors.append(
+                    f"{cid}: disposition=promoted but E2 method is not proof-level "
+                    f"(got: {chain.get('E2', {}).get('method', 'none') if isinstance(chain.get('E2'), dict) else 'none'})"
+                )
+            if not _is_proof_method(chain.get("E3")):
+                errors.append(
+                    f"{cid}: disposition=promoted but E3 method is not proof-level "
+                    f"(got: {chain.get('E3', {}).get('method', 'none') if isinstance(chain.get('E3'), dict) else 'none'})"
+                )
 
         elif disposition == "excluded_with_proof":
             if chain.get("E3") is None:
                 errors.append(
                     f"{cid}: disposition=excluded_with_proof but E3 not achieved"
+                )
+            elif not _is_proof_method(chain.get("E3")):
+                errors.append(
+                    f"{cid}: disposition=excluded_with_proof but E3 method is not proof-level "
+                    f"(got: {chain.get('E3', {}).get('method', 'none') if isinstance(chain.get('E3'), dict) else 'none'})"
                 )
 
         elif disposition == "unsupported_by_database":
