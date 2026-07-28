@@ -86,6 +86,7 @@ The decision matrix is documented in `references/budget-protocol.md`.
 | Artifacts | `queries/exploratory/q2-*.ql`, `results/q2.csv`, stage-Q2.yaml |
 | Evidence | Matched candidates get `E2` |
 | Degraded | If localTaint times out: record `fallback_reason`, use variable-access, document limitations (misses field access, cast, multi-hop) |
+| Disposition | Q2 only PROMOTES evidence (E2) — candidates do NOT disappear if E2 is not achieved |
 
 ## Q3 — Guard Proof
 
@@ -100,6 +101,7 @@ The decision matrix is documented in `references/budget-protocol.md`.
 | Artifacts | `queries/high-confidence/q3-*.ql`, `results/q3.csv`, stage-Q3.yaml |
 | Evidence | Candidates with no effective guard get `E3` with method indicating proof level |
 | Confidence | IRGuards/Dominance=proof; AST sameCaseBlock=bounded; line-proximity=heuristic |
+| Disposition | Q3 only PROMOTES evidence (E3) — candidates do NOT disappear if E3 is not achieved. If guard proven safe, disposition=excluded_with_proof |
 
 ## Q4a — Boundary Evidence
 
@@ -109,6 +111,7 @@ The decision matrix is documented in `references/budget-protocol.md`.
 | Methods | AST (source is in IPC stub / Parcel read / deserialization), call-slice, project knowledge model |
 | Artifacts | stage-Q4a.yaml |
 | Evidence | Candidates with confirmed trust boundary get `E4a` |
+| Disposition | Q4a only PROMOTES evidence (E4a) — candidates do NOT disappear if E4a is not achieved |
 
 ## Q4b — Path Proof (optional, expensive)
 
@@ -121,6 +124,7 @@ The decision matrix is documented in `references/budget-protocol.md`.
 | Artifacts | `queries/high-confidence/q4-*.ql`, `results/q4.bqrs`, stage-Q4b.yaml |
 | Evidence | Candidates with CodeQL path get `E4b` |
 | Only attempt | After Q2 localFlow succeeds on scoped candidates. On large DBs, scope isSource/isSink to specific files |
+| Disposition | Q4b is optional — only adds E4b. If not achieved, candidate stays at current disposition |
 
 ## Q5 — Semantic Expansion
 

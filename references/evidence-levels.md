@@ -50,6 +50,38 @@ Evidence methods map to confidence levels that cap the classification:
 A candidate with E3 via line-proximity is at most `static_candidate`,
 NOT `high_confidence_static`, regardless of E2/E4a status.
 
+## Classification enforcement rules
+
+The confidence taxonomy is enforced by `validate_hunt.py`. A candidate's
+classification must not exceed the cap set by its lowest-confidence evidence method:
+
+| E2 method | E3 method | Max classification |
+|-----------|-----------|-------------------|
+| localFlow/localTaint (proof) | IRGuards/Dominance (proof) | high_confidence_static |
+| localFlow/localTaint (proof) | line_proximity (heuristic) | static_candidate |
+| variable_access (bounded) | IRGuards/Dominance (proof) | static_candidate |
+| variable_access (bounded) | line_proximity (heuristic) | static_candidate |
+
+A candidate with E2=variable_access CANNOT be high_confidence_static regardless
+of E3 status, because E2 itself is bounded (not proof).
+
+A candidate with E3=line_proximity CANNOT be high_confidence_static regardless
+of E2 status, because E3 is heuristic (not proof).
+
+### Disposition enforcement
+
+| Disposition | Required evidence | Required confidence |
+|-------------|-------------------|---------------------|
+| promoted | E2 + E3 + E4a all achieved | E2 and E3 must be proof-level |
+| unresolved | any (partial evidence) | any |
+| excluded_with_proof | E3 achieved, guard proven safe | E3 must be proof-level |
+| unsupported_by_database | capability unavailable | any |
+
+The validator checks:
+1. `promoted` requires E2, E3, E4a all non-null AND E2/E3 methods are proof-level
+2. `excluded_with_proof` requires E3 non-null AND E3 method is proof-level
+3. If classification exceeds confidence cap → error
+
 ## Disposition tracking
 
 Each candidate has a final disposition:
