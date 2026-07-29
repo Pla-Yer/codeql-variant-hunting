@@ -2,17 +2,23 @@
 
 ## Q2 flow decision tree (MUST follow this order)
 
+> **First pick the correct SOURCE NODE** (asDefiningArgument vs asExpr — see "Source node
+> selection" above). The flow algorithm choice below only matters after the source node is right.
+> On direct transmission both localFlow and localTaint hit; they diverge only on derived flow.
+> [src: recipe §4, §5]
+
 ```
 1. DataFlow::localFlow(src, sink)
    - Value-preserving: assignments, field accesses, casts that preserve value
-   - Faster and more precise than localTaint
    - Use for most bug patterns (IPC key → cache operation, length → copy, etc.)
+   - On direct transmission localFlow and localTaint BOTH hit (biopsy E5a, 28s each)
    ↓ misses known positive
 
 2. TaintTracking::localTaint(src, sink)
    - Adds non-value-preserving steps (arithmetic, string conversion)
-   - Only upgrade when localFlow misses a confirmed positive
-   - More expensive; may time out on large DBs (>10M LoC)
+   - Upgrade when localFlow misses a confirmed POSITIVE (not just a count change)
+   - More expensive; times out on giant switch functions in 110M build DBs
+   - Direct-transmission candidates: localTaint is sufficient (broader coverage)
    ↓ times out
 
 3. Variable-access tracing (DEGRADED)
@@ -20,6 +26,13 @@
    - Misses: struct fields (target.id), cast wrapping (static_cast), multi-hop
    - Record as status=degraded with fallback_reason and limitations
 ```
+
+**Scope: per-pair vs full-function is scale-dependent, not a fallback.** On a small
+(none-mode) DB per-pair (29s) ≈ full-function (32s) — use either. On giant switch functions
+(e.g. `OnRemoteRequest`, 2000–3300 lines, hundreds of cases), per-pair pinning is REQUIRED
+even with few pairs — stress-test T3b proved a SINGLE pair still times out at 30min on the 110M
+build DB. Pin by semantic proximity (DB-independent), not absolute line numbers (which drift
+between DBs). [src: recipe §3, §11, §12.3]
 
 ## API reference: use smoke queries, not text
 
@@ -39,12 +52,36 @@ All API examples are in `references/codeql-compat/2.26.1-cpp-all-12.0.0/` as com
 
 - Call resolution: `FunctionCall.getTarget().getName()` — `FunctionCall` is preferred over `Call` for resolved targets
 - Node creation: `DataFlow::exprNode(expr)` — do NOT cast `Expr` to `DataFlow::Node`
-- Node to Expr: `node.asExpr()` — reverse conversion
+- Node to Expr: `node.asExpr()` — reverse conversion (the value of the expression itself)
+- Reference-output node: `n.asDefiningArgument() = fc.getArgument(i)` — for a call that WRITES an
+  argument by non-const reference (e.g. `ReadUint64(uint64_t& v)`). This tracks the post-call
+  OUTPUT value (the attacker-controlled write), NOT the pre-call input. See `smoke_as_defining_argument.ql`.
 - Local flow: `DataFlow::localFlow(DataFlow::Node, DataFlow::Node)` or `DataFlow::localExprFlow(Expr, Expr)`
 - Local taint: `TaintTracking::localTaint(DataFlow::Node, DataFlow::Node)` or `TaintTracking::localExprTaint(Expr, Expr)`
 - Global path: `DataFlow::ConfigSig` + `DataFlow::Global<Config>` + `import Flow::PathGraph` + `flowPath`
 - Guards: `import semmle.code.cpp.controlflow.IRGuards` — `GuardCondition` class
 - Legacy `semmle.code.cpp.dataflow.*` (non-`.new`) is deprecated; warnings pollute `.expected`
+
+## Source node selection (per-pattern semantics) — asDefiningArgument vs asExpr
+
+The source `DataFlow::Node` depends on HOW the source API exposes the attacker value,
+not on localFlow-vs-localTaint. Picking the wrong node joins a different (wrong) value
+even when the count looks identical. [src: recipe §4, §12.4]
+
+| Source API shape | Correct source node | Wrong node (do NOT use) |
+|------------------|----------------------|--------------------------|
+| Reference-output: `ReadUint64(uint64_t& v)` writes `v` by non-const ref | `n.asDefiningArgument() = fc.getArgument(0)` — tracks the WRITTEN output value | `asExpr()`/`exprNode(fc)` — tracks the pre-call INPUT (stale) value |
+| Return-value: `ptr = ReadRaw(len)` returns the value | `DataFlow::exprNode(fc)` / `fc.asExpr()` — the call's return value | (n/a — no reference write) |
+
+**Count cannot distinguish them:** biopsy `E4-rosen-asexpr` (asExpr) and `E1-rosen-def`
+(asDefiningArgument) both return count=1 for the same 1284→1289 pair, because on direct
+transmission both nodes join. The distinction is SEMANTIC: only `asDefiningArgument` is the
+security-relevant (post-call attacker output) source for reference-output APIs. [src: recipe §4]
+
+**On direct transmission both localFlow and localTaint hit** (biopsy `E5a-localflow`/`E5a-localtaint`,
+both count=1, 28s). Do NOT misread a localFlow miss as a source/sink modeling regression before
+checking the source node API. The two algorithms only diverge on derived/transformed flow
+(arithmetic, casts, field access). [src: recipe §5]
 
 ## Performance anti-patterns
 
@@ -53,7 +90,7 @@ All API examples are in `references/codeql-compat/2.26.1-cpp-all-12.0.0/` as com
 | `where A and B or C` (or precedence) | Use `in [...]` list syntax |
 | `getUnderlyingType().getName() = "uint64_t"` | Returns "unsigned long long"; use function name or parameter position |
 | `Expr.(DataFlow::Node)` cast | Use `DataFlow::exprNode(expr)` |
-| Function-level guard exclusion in switch-case | Use case-block scope; line-proximity is hint only |
+| Function-level guard exclusion in switch-case | Use case-block scope via `SwitchCase.getAStmt+()` (NOT `getEnclosingStmt+` — self-loop, returns 0); line-proximity is hint only |
 | `@kind path-problem` without `import PathGraph` | MUST import `Flow::PathGraph` |
 | Broad regex matching many functions | Use exact names or `in [...]` list |
 | Unscoped dataflow on large DB | Scope to `getBaseName() in [...]` first |
@@ -137,6 +174,11 @@ For multi-container invariants, validate the complete relation. A check on `A.si
 
 ### Q3 guard analysis (updated: IRGuards primary)
 
+> **IRGuards is viable on a small (none-mode) DB** — biopsy `E6-1-controls-rosen` completes in
+> 49s with `testIsTrue=true` on rosen+32G. IRGuards only dies on giant build DBs (110M +
+> 2000-line `OnRemoteRequest`, stress-test T1 2701s). Default to IRGuards on small DBs; fall
+> back to AST `sameCaseBlock` only when the DB is giant. [src: recipe §6, §12.2]
+
 #### Primary method: GuardCondition.controls()
 
 ```ql
@@ -152,6 +194,12 @@ select gc, sinkBlock, testIsTrue
 all paths to `controlled` go via the `testIsTrue` edge. This proves the sink
 is only reachable when the guard evaluates to a specific value.
 
+**`testIsTrue` is a discriminator — you MUST decode and report it.** `testIsTrue=true`
+means the sink is on the guard's TRUE (safe) branch; `testIsTrue=false` means the sink
+sits on the guard's FAILURE branch (guard does NOT protect it — false positive). Biopsy
+`E6-5c-wrongbranch` returned count=0 precisely because the guard controlled the wrong
+branch. A result with `testIsTrue=false` is NOT a proven-safe guard. [src: recipe §6.3, §12.5]
+
 #### Supplementary: Dominance
 
 ```ql
@@ -161,15 +209,40 @@ import semmle.code.cpp.controlflow.Dominance
 strictlyDominates(guardBlock, sinkBlock)
 ```
 
-#### When IRGuards is unavailable
+#### Production Q3 = set-difference (not per-candidate not-exists)
+
+To find unguarded candidates at scale, do NOT run `not exists effectiveGuard(...)` per
+candidate — on a giant DB a SINGLE pair's `not exists` times out at 30min (stress-test T3b).
+Instead use a **set-difference**: [src: recipe §6.4, §12.6]
+
+1. `exists(GuardCondition gc | effectiveGuard(src, sink, gc))` → the PROVEN-GUARDED set G
+   (biopsy `E6-4-exists`: releasing the guard line costs only +2s/4% over pinning it).
+2. Full candidate set C − G = the UNRESOLVED set U (disposition=unresolved, no proven guard).
+3. U are the unguarded candidates — no per-candidate `not exists` needed.
+
+Per-candidate `not exists` is viable ONLY on a small DB for single-point recheck
+(biopsy `E6-6-seed-notexists` 104s); it must NOT be the default strategy. [src: recipe §6.4]
+
+#### When IRGuards is unavailable (giant build DB only)
 
 Fall back to:
-1. AST sameCaseBlock (case_scope_diag.qll) — diagnostic, not proof
+1. AST sameCaseBlock via `SwitchCase.getAStmt+()` (case_scope_diag.qll) — diagnostic, not proof.
+   Do NOT use `getEnclosingStmt+()` (self-loop, returns 0 on all DBs). [src: recipe §8, §12.1]
 2. Line-proximity — heuristic only, classification max=static_candidate
 
 ### Q4: global path
 
 Define narrow sources and sinks first. Add flow summaries for project wrappers and barriers for successful validation or fail-closed returns. Produce a path query when reviewers need reachability evidence.
+
+**Global flow is viable on a small (none-mode) DB** — biopsy `E7a-global-flow` completes in
+73s/count=8 on rosen+32G; `flowPath` path-problem overhead is negligible (`E7b-flowpath` 72s).
+On the 110M build DB global flow is dead (stress-test T4 1801s timeout). [src: recipe §7, §12.7]
+
+**Known limitation — deep multi-hop indirect flow.** Default `DataFlow::Global` reaches 1-hop
+cross-function wrappers (biopsy found 3 such paths) but does NOT reach deep chains like
+stub→wrapper→`rs_image_base`→`RSImageCache` (0 paths in `E7a`). Modeling these requires
+`isAdditionalFlowStep` / field-store / virtual-dispatch modeling — out of the default recipe.
+[src: recipe §7, §12.7]
 
 ## Running an exploratory query
 

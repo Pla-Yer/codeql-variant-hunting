@@ -12,6 +12,7 @@ Each stage must prove a specific fact. This document defines the fact, allowed m
 | Validation | All smoke queries compile-check PASS; capability matrix generated |
 | On failure | Stop. Diagnose CLI/pack/DB issues before proceeding |
 | Capability matrix | `capabilities.yaml` records per-capability status (supported/unsupported/timeout). Subsequent stages read this to select implementation methods. |
+| **Mandatory in P0** | Capability probing MUST run in P0, NOT be deferred to Q2/Q3. Deferring IRGuards/localTaint probing cost 2×8min timeouts in the IPC hunt (the agent only discovered IRGuards was unviable on the 110M build DB at Q3, after burning the budget). Probe on the REAL target function — if a probe times out, mark the capability `unsupported` and select the fallback method immediately. [src: run-record §6.2; recipe §12.2] |
 
 ### Capability probing
 
@@ -19,7 +20,7 @@ Run `scripts/probe_capabilities.py --db <db> --output capabilities.yaml` to gene
 
 | Capability | Probe | What it tests |
 |-----------|-------|---------------|
-| `switch_case_scope` | `probe_switchcase_scope.ql` | Can `getEnclosingStmt+()` reach SwitchCase? |
+| `switch_case_scope` | `probe_switchcase_scope.ql` | Can `SwitchCase.getAStmt+()` enumerate statements under a case? (NOT `getEnclosingStmt+` — self-loop, returns 0) |
 | `local_taint_seed` | `probe_localtaint_seed.ql` | Can localTaint complete on OnRemoteRequest? |
 | `resolved_call_target_rate` | `probe_resolved_call_rate.ql` | What % of FunctionCall.getTarget() resolves? |
 | `irguards_dominance` | `probe_irguards_dominance.ql` | Does GuardCondition.controls() produce results? |
@@ -95,12 +96,14 @@ The decision matrix is documented in `references/budget-protocol.md`.
 | Proves | No effective guard blocks the sink, OR a guard exists and is proven safe |
 | PRIMARY method | `GuardCondition.controls(sinkBlock, testIsTrue)` via IRGuards — proves sink only reachable when guard holds |
 | SUPPLEMENTARY | `Dominance.strictlyDominates(guardBlock, sinkBlock)` — all paths to sink go through guard |
-| DIAGNOSTIC | AST `sameCaseBlock` (case_scope_diag.qll) — diagnostic only, not a proof |
+| DIAGNOSTIC | AST `sameCaseBlock` (case_scope_diag.qll) via `SwitchCase.getAStmt+()` — diagnostic only, not a proof. Do NOT use `getEnclosingStmt+()` (self-loop, returns 0 on all DBs). [src: recipe §8, §12.1] |
 | FALLBACK | Line-proximity — heuristic only, classification max=static_candidate |
 | Requirements | Guard checks the SAME semantic value that reaches the sink; guard blocks (break/return) the failure branch |
 | Artifacts | `queries/high-confidence/q3-*.ql`, `results/q3.csv`, stage-Q3.yaml |
 | Evidence | Candidates with no effective guard get `E3` with method indicating proof level |
 | Confidence | IRGuards/Dominance=proof; AST sameCaseBlock=bounded; line-proximity=heuristic |
+| Production strategy | **Set-difference, NOT per-candidate `not exists`.** Compute the proven-guarded set G via `exists(GuardCondition gc \| effectiveGuard(src, sink, gc))`, then C − G = unresolved set U. A SINGLE pair's `not exists` times out at 30min on a giant build DB (stress-test T3b); per-candidate `not exists` is viable only on a small DB for single-point recheck. [src: recipe §6.4, §12.6] |
+| testIsTrue | `GuardCondition.controls(sinkBlock, testIsTrue)` boolean MUST be decoded: `true`=sink on safe branch, `false`=sink on guard's failure branch (not a proven-safe guard). [src: recipe §6.3, §12.5] |
 | Disposition | Q3 only PROMOTES evidence (E3) — candidates do NOT disappear if E3 is not achieved. If guard proven safe, disposition=excluded_with_proof |
 
 ## Q4a — Boundary Evidence
@@ -123,7 +126,7 @@ The decision matrix is documented in `references/budget-protocol.md`.
 | Select | `select sink.getNode(), source, sink, "message"` — 4 columns for path-problem |
 | Artifacts | `queries/high-confidence/q4-*.ql`, `results/q4.bqrs`, stage-Q4b.yaml |
 | Evidence | Candidates with CodeQL path get `E4b` |
-| Only attempt | After Q2 localFlow succeeds on scoped candidates. On large DBs, scope isSource/isSink to specific files |
+| Only attempt | After Q2 localFlow succeeds on scoped candidates. On large DBs, scope isSource/isSink to specific files. Viable on a small (none-mode) DB (biopsy `E7a-global-flow` 73s/count=8, `E7b-flowpath` 72s); DEAD on the 110M build DB (stress-test T4 1801s timeout). Deep multi-hop chains (e.g. stub→wrapper→`rs_image_base`→`RSImageCache`) are NOT reached by default `DataFlow::Global` — needs `isAdditionalFlowStep` modeling. [src: recipe §7, §12.7] |
 | Disposition | Q4b is optional — only adds E4b. If not achieved, candidate stays at current disposition |
 
 ## Q5 — Completeness Challenge

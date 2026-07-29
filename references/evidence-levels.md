@@ -50,6 +50,32 @@ Evidence methods map to confidence levels that cap the classification:
 A candidate with E3 via line-proximity is at most `static_candidate`,
 NOT `high_confidence_static`, regardless of E2/E4a status.
 
+### Reconciling the confidence cap with the classification mapping (F1)
+
+Two independent constraints determine a candidate's realized classification —
+they are NOT redundant, and `supported_static` is the class that sits between
+`static_candidate` and `high_confidence_static`: [src: recipe; F1 finding]
+
+- **Confidence taxonomy (above)** = a per-method **CEILING** — the max class a method's
+  quality permits, regardless of how much evidence accumulates.
+- **Classification mapping (below)** = a per-evidence **FLOOR** — the minimum accumulated
+  evidence required to BE that class.
+
+A candidate's realized classification is the **highest class where BOTH hold**:
+(accumulated evidence ≥ floor) AND (every method used ≥ ceiling).
+
+| Evidence accumulated | Methods | Realized classification |
+|----------------------|---------|-------------------------|
+| E2(proof) + E3(proof), **no E4a** | localFlow/localTaint + IRGuards | **`supported_static`** — confidence ceiling allows high_confidence_static, but the high_confidence_static FLOOR requires E4a (not met), so the class drops to supported_static |
+| E2(proof) + E3(proof) + E4a | localFlow/localTaint + IRGuards | `high_confidence_static` — both floor and ceiling satisfied |
+| E2(proof) + E3(proof), E3 via line_proximity | localFlow + line_proximity | `static_candidate` — heuristic ceiling caps it |
+
+So `supported_static = E2(proof) + E3(proof)` is the legitimate class for a fully-proven
+flow + guard candidate that has NOT yet confirmed a trust boundary (E4a). It is distinct from
+`high_confidence_static` (which adds E4a) and from `static_candidate` (which is capped by a
+heuristic/bounded method). The validator enforces both constraints
+(`check_confidence_taxonomy` for the ceiling, the disposition rules for the floor).
+
 ## Classification enforcement rules
 
 The confidence taxonomy is enforced by `validate_hunt.py`. A candidate's

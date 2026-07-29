@@ -2,6 +2,12 @@
 
 The three case studies are examples, not API references. Their older QL snippets may use legacy data-flow APIs. Re-express their method using the API shipped with the installed CodeQL bundle.
 
+> **For corrected, matrix-cited API facts** (e.g. `asDefiningArgument` vs `asExpr` for
+> reference-output sources; `SwitchCase.getAStmt+()` vs `getEnclosingStmt+` for case-scope;
+> IRGuards viability on small DBs; global-flow limits), consult the biopsy recipe at
+> `/srv/workspace/G2D-Sec/hunts/codeql-biopsy/results/biopsy/recipe.md` — every claim is
+> backed by a `matrix.csv` row with count + eval_s. [src: recipe §12]
+
 ## Core model
 
 CodeQL defines variant analysis as using a known vulnerability as a seed, then developing or iterating a query to find logical variants that manual review may miss. The practical loop is:
