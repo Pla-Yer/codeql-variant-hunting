@@ -1,4 +1,5 @@
 import cpp
+import semmle.code.cpp.dataflow.new.DataFlow
 
 /**
  * Case-specific Q0 anchor. Replace placeholder strings with your seed's
@@ -10,26 +11,32 @@ predicate isSeedCast(ReinterpretCast cast) {
   cast.getLocation().getStartLine() in [-1]
 }
 
-/** A raw-byte read whose return value is the source for this query family.
- *  Replace the name list with your seed's source function names. */
+/** A raw-byte read whose RETURN VALUE is the source for this query family.
+ *  Replace the name list with your seed's source function names.
+ *
+ *  IMPORTANT: the source is the call's RETURN VALUE (a pointer/buffer), NOT
+ *  a reference-write. So the source DataFlow node uses `asExpr()` /
+ *  `DataFlow::exprNode(fc)` (see isRawReadOutput below) — NOT
+ *  `asDefiningArgument()`, which is for reference-output APIs like
+ *  ReadUint64(uint64_t&). Confusing the two yields zero results: asExpr on a
+ *  reference-write tracks the pre-call input value; asDefiningArgument on a
+ *  return-value call has no result. See references/codeql-compat/.../
+ *  smoke_as_defining_argument.ql for the distinction. */
 predicate isRawReadFunction(Function function) {
   function.getName() in ["__SOURCE_FUNCTION__"]
 }
 
-/** A function call matching the source pattern (e.g. ReadUint64 from Parcel).
- *  Edit the name to match your seed's source API. */
-predicate isReadUint64Call(FunctionCall fc) {
-  fc.getTarget().getName() = "ReadUint64"
-}
-
-/** A function call matching the sink pattern (e.g. cache release/lookup).
- *  Edit the name list to match your seed's sink operation API. */
-predicate isCacheOperationCall(FunctionCall fc) {
-  fc.getTarget().getName() in [
-    "ReleaseDrawingImageCache", "GetDrawingImageCache",
-    "ReleasePixelMapCache", "GetPixelMapCache",
-    "ClearUifirstCache", "ReleaseCanvasDrawingNodeSurface"
-  ]
+/** A DataFlow::Node representing the RETURN VALUE of a raw-byte read call.
+ *  This is the correct source node for raw-byte-dereference: the call's
+ *  return value, obtained via `DataFlow::exprNode(fc)` (= `asExpr()`). Do NOT
+ *  use `asDefiningArgument` here — the raw-byte source is not a reference
+ *  write. (Recipe §5: raw-byte source uses asExpr, ipc source uses
+ *  asDefiningArgument — different source semantics per pattern.) */
+predicate isRawReadOutput(DataFlow::Node n) {
+  exists(FunctionCall fc |
+    isRawReadFunction(fc.getTarget()) and
+    n = DataFlow::exprNode(fc)
+  )
 }
 
 /**
