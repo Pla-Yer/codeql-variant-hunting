@@ -33,7 +33,10 @@
         "complete",
         "degraded",
         "blocked",
-        "not_applicable"
+        "not_applicable",
+        "timeout",
+        "error",
+        "compile_failed"
       ]
     },
     "method": {
@@ -52,7 +55,10 @@
       "type": "number"
     },
     "result_count": {
-      "type": "integer"
+      "type": [
+        "integer",
+        "string"
+      ]
     },
     "timeout": {
       "type": "boolean"

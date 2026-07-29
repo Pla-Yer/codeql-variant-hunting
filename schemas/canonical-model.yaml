@@ -9,7 +9,7 @@ stage:
       enum: [P0, R0, Q0, Q1, Q2, Q3, Q4a, Q4b, Q5, A6, V7]
     status:
       type: string
-      enum: [complete, degraded, blocked, not_applicable]
+      enum: [complete, degraded, blocked, not_applicable, timeout, error, compile_failed]
     method:
       type: string
     artifacts:
@@ -20,7 +20,7 @@ stage:
     runtime_seconds:
       type: number
     result_count:
-      type: integer
+      type: [integer, string]
     timeout:
       type: boolean
     fallback_reason:
