@@ -1,35 +1,48 @@
 /**
- * Q2 — Local value-preserving flow.
+ * Q2 — Local value-preserving flow (raw-byte variant).
  *
- * CAUTION: DataFlow::localFlow does NOT trace through reference-parameter
- * writes (e.g. ReadUint64(uint64_t& v) writes to v via reference, but
- * localFlow models the "in" value, not the post-call "out" value).
+ * Tracks the RETURN VALUE of a configured raw-byte read to the operand
+ * of a dereferenced reinterpret_cast, using DataFlow::localFlow
+ * (value-preserving). This is the decision-tree FIRST try.
  *
- * For IPC Parcel read patterns (ReadUint64, ReadInt32, etc.), use
- * q2-local-taint.ql instead — localTaint handles reference parameters.
+ * Contract: INTRA-function propagation only. Uses the modular local API
+ * (semmle.code.cpp.dataflow.new.*) so no deprecation warnings pollute
+ * the test .expected. Do NOT convert to Global/flowPath here — global
+ * reachability is the Q4 concern.
  *
- * This template is for value-preserving ASSIGNMENT patterns only:
- *   var = source();  sink(var);
+ * DECISION TREE (must follow):
+ * 1. Try DataFlow::localFlow (this query) — value-preserving, faster.
+ * 2. Upgrade to TaintTracking::localTaint (q2-local-source-to-dereference.ql)
+ *    only if localFlow misses a known positive.
+ * 3. Fall back to variable-access tracing if localTaint times out; record
+ *    status=degraded with fallback_reason.
+ *
+ * Source node = asExpr() (the call's RETURN VALUE), NOT asDefiningArgument
+ * (which is for reference-output APIs like ReadUint64(uint64_t&)). Confusing
+ * the two yields zero results on return-value sources.
+ * [src: VariantModel.qll isRawReadOutput; recipe §5 raw-byte=asExpr]
  *
  * @name q2-local-value-flow
- * @description Local value flow (assignments only, not reference params)
+ * @description Local value flow: raw-byte read return value to dereferenced reinterpret_cast
  * @kind problem
  * @id oh/g2d/q2-local-value-flow
  * @problem.severity warning
  */
-
 import cpp
 import semmle.code.cpp.dataflow.new.DataFlow
 import VariantModel
 
-from FunctionCall readCall, FunctionCall opCall, DataFlow::Node src, DataFlow::Node sink
+from
+  FunctionCall source, ReinterpretCast cast, PointerDereferenceExpr dereference,
+  DataFlow::Node sourceNode, DataFlow::Node sinkNode
 where
-  isReadUint64Call(readCall) and
-  isCacheOperationCall(opCall) and
-  readCall.getEnclosingFunction() = opCall.getEnclosingFunction() and
-  src = DataFlow::exprNode(readCall.getArgument(0)) and
-  sink = DataFlow::exprNode(opCall.getArgument(0)) and
-  DataFlow::localFlow(src, sink)
-select opCall,
-  "Q2 localFlow: ReadUint64:" + readCall.getLocation().getStartLine().toString() +
-  " -> " + opCall.getTarget().getName() + ":" + opCall.getLocation().getStartLine().toString()
+  isRawReadFunction(source.getTarget()) and
+  isDereferencedReinterpretCast(cast, dereference) and
+  source.getEnclosingFunction() = cast.getEnclosingFunction() and
+  sourceNode.asExpr() = source and
+  sinkNode.asExpr() = cast.getExpr() and
+  DataFlow::localFlow(sourceNode, sinkNode)
+select cast,
+  "Q2 localFlow: " + source.getTarget().getName() + "@" +
+  source.getLocation().getStartLine().toString() +
+  " -> dereferenced reinterpret_cast@" + cast.getLocation().getStartLine().toString()

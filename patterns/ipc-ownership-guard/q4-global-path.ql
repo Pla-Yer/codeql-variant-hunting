@@ -5,6 +5,14 @@
  * This is the CORRECT path query structure. MUST import PathGraph — without it,
  * no path edges are generated and a warning is produced.
  *
+ * Source = asDefiningArgument (the value written BY ReadUint64 to its
+ * uint64_t& reference parameter, NOT the pre-call input via exprNode).
+ * Global flow cannot connect reference-writes without asDefiningArgument;
+ * using exprNode(getArgument(0)) yields 0 results. Source is file-scoped
+ * to the known IPC stub files (unscoped Global flow yields 0 on rosen).
+ * [src: recipe §4 source=asDefiningArgument, §7 E7b-global-flowpath 8
+ * results, §12.4; task: scope isSource to specific files on large DBs]
+ *
  * Only attempt after Q2 localFlow succeeds on scoped candidates.
  * On large DBs, scope isSource/isSink to specific files.
  *
@@ -24,7 +32,11 @@ module PathConfig implements DataFlow::ConfigSig {
   predicate isSource(DataFlow::Node source) {
     exists(FunctionCall fc |
       isReadUint64Call(fc) and
-      source = DataFlow::exprNode(fc.getArgument(0))
+      fc.getLocation().getFile().getBaseName() in [
+        "rs_client_to_render_connection_stub.cpp",
+        "rs_client_to_service_connection_stub.cpp"
+      ] and
+      source.asDefiningArgument() = fc.getArgument(0)
     )
   }
 
@@ -43,4 +55,4 @@ import PathFlow::PathGraph
 from PathFlow::PathNode source, PathFlow::PathNode sink
 where PathFlow::flowPath(source, sink)
 select sink.getNode(), source, sink,
-  "path from ReadUint64 to " + sink.getNode().asExpr().(FunctionCall).getTarget().getName()
+  "path from ReadUint64 output to cache operation"

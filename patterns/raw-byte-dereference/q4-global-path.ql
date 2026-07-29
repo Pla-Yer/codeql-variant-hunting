@@ -1,19 +1,24 @@
 /**
- * Q4b — Global path query (proper path-problem structure).
+ * Q4b — Global path query (raw-byte variant, proper path-problem structure).
  *
  * Uses DataFlow::ConfigSig + Global + PathGraph + flowPath + @kind path-problem.
- * This is the CORRECT path query structure. MUST import PathGraph — without it,
- * no path edges are generated and a warning is produced.
+ * Source = raw-byte read RETURN VALUE (DataFlow::exprNode(fc) = asExpr, NOT
+ * asDefiningArgument — the raw-byte source is a return value, not a
+ * reference-write). Sink = operand of a dereferenced reinterpret_cast.
  *
- * Only attempt after Q2 localFlow succeeds on scoped candidates.
+ * This is the CORRECT path query structure. MUST import PathGraph — without
+ * it, no path edges are generated and a warning is produced.
+ *
+ * Only attempt after Q2 localFlow/localTaint succeeds on scoped candidates.
  * On large DBs, scope isSource/isSink to specific files.
+ * [src: VariantModel.qll isRawReadOutput/isDereferencedReinterpretCast; recipe §5]
  *
  * @name q4-global-path
- * @description Global path from IPC read to cache operation
+ * @description Global path from raw-byte read to dereferenced reinterpret_cast
  * @kind path-problem
  * @id oh/g2d/q4-global-path
  * @problem.severity error
- * @tags security external/cwe/cwe-639
+ * @tags security external/cwe/cwe-119
  */
 
 import cpp
@@ -23,15 +28,15 @@ import VariantModel
 module PathConfig implements DataFlow::ConfigSig {
   predicate isSource(DataFlow::Node source) {
     exists(FunctionCall fc |
-      isReadUint64Call(fc) and
-      source = DataFlow::exprNode(fc.getArgument(0))
+      isRawReadFunction(fc.getTarget()) and
+      source = DataFlow::exprNode(fc)
     )
   }
 
   predicate isSink(DataFlow::Node sink) {
-    exists(FunctionCall fc |
-      isCacheOperationCall(fc) and
-      sink = DataFlow::exprNode(fc.getArgument(0))
+    exists(ReinterpretCast cast, PointerDereferenceExpr dereference |
+      isDereferencedReinterpretCast(cast, dereference) and
+      sink = DataFlow::exprNode(cast.getExpr())
     )
   }
 }
@@ -43,4 +48,5 @@ import PathFlow::PathGraph
 from PathFlow::PathNode source, PathFlow::PathNode sink
 where PathFlow::flowPath(source, sink)
 select sink.getNode(), source, sink,
-  "path from ReadUint64 to " + sink.getNode().asExpr().(FunctionCall).getTarget().getName()
+  "path from " + source.getNode().asExpr().(FunctionCall).getTarget().getName() +
+  " to dereferenced reinterpret_cast"
