@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -49,6 +50,75 @@ def run_cmd(cmd: list[str], timeout: int | None = None) -> tuple[int, str, str]:
         return -1, "", f"TIMEOUT after {timeout}s"
 
 
+CODEQL_CACHE_LOCK = "db-cpp/default/cache/.lock"
+
+
+def _kill_java_orphans() -> None:
+    """Best-effort kill of leftover CodeQL Java engine processes.
+
+    `codeql query run` spawns a Java grandchild that survives when the CLI
+    launcher is killed by a plain timeout. The orphan holds the IMB disk-cache
+    lock and poisons every subsequent query ("cache directory is already
+    locked by another running process"). We kill such orphans by scanning
+    /proc/*/comm (pkill/ps hang under memory pressure).
+    [src: probe_capabilities.py:50-70 (canonical orphan reaping)]"""
+    proc_dir = Path("/proc")
+    for entry in proc_dir.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            comm = (entry / "comm").read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "java" in comm:
+            try:
+                os.kill(int(entry.name), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def clear_cache_lock(db: str) -> None:
+    """Remove a stale IMB cache lock so the next query can start cleanly.
+    [src: probe_capabilities.py:73-79 (canonical lock clearing)]"""
+    lock = Path(db) / CODEQL_CACHE_LOCK
+    try:
+        lock.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def run_with_reap(cmd: list[str], timeout: int) -> tuple[int, str, str]:
+    """Run a query command in its own session; on timeout SIGKILL the whole
+    process group so the CodeQL Java engine cannot be orphaned. Returns
+    (exit_code, stdout, stderr); -1 indicates a timeout.
+    [src: probe_capabilities.py:82-110 (start_new_session + killpg + reap)]"""
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, start_new_session=True,
+        )
+    except OSError as exc:
+        return 1, "", str(exc)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out, err
+    except subprocess.TimeoutExpired:
+        # Kill the entire process group (CLI launcher + Java grandchild).
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            proc.communicate(timeout=10)
+        except Exception:
+            pass
+        _kill_java_orphans()
+        return -1, "", f"TIMEOUT after {timeout}s"
+
+
 def compile_check(query_path: str, additional_packs: str | None) -> tuple[bool, str]:
     """Step 1: compile-check the query (fast, no DB)."""
     cmd = ["codeql", "query", "compile", "--check-only"]
@@ -65,7 +135,12 @@ def run_query(
     db: str, query_path: str, output: str,
     additional_packs: str | None, threads: int, timeout: int
 ) -> tuple[int, int, bool]:
-    """Step 2: run query on DB. Returns (exit_code, elapsed_seconds, timed_out)."""
+    """Step 2: run query on DB. Returns (exit_code, elapsed_seconds, timed_out).
+
+    Uses start_new_session + killpg(SIGKILL) + _kill_java_orphans +
+    clear_cache_lock so a timeout cannot orphan the Java engine or poison the
+    IMB cache lock for later queries.
+    [src: probe_capabilities.py:122-147 (clear lock before+after; run_with_reap)]"""
     cmd = [
         "codeql", "query", "run",
         "--database", db,
@@ -77,11 +152,17 @@ def run_query(
         cmd.extend(["--threads", str(threads)])
     cmd.append(query_path)
 
+    # Clear any stale IMB cache lock left by a previously-killed query so this
+    # query can acquire the cache cleanly.
+    clear_cache_lock(db)
+
     start = time.time()
-    code, _, stderr = run_cmd(cmd, timeout=timeout)
+    code, _, stderr = run_with_reap(cmd, timeout=timeout)
     elapsed = int(time.time() - start)
 
     if code == -1:
+        # A timed-out query may leave the cache locked; clear it for the next.
+        clear_cache_lock(db)
         return -1, elapsed, True
     return code, elapsed, False
 
@@ -109,19 +190,25 @@ def decode_results(bqrs_path: str, csv_path: str) -> int:
 
 def generate_stage_yaml(
     stage: str, method: str, scope: str, elapsed: int,
-    result_count: int, timed_out: bool, artifacts: list[str],
+    result_count, status: str, artifacts: list[str],
     fallback_reason: str | None = None, limitations: list[str] | None = None,
     hunt_dir: str = "."
 ):
-    """Step 4: auto-generate stage YAML."""
+    """Step 4: auto-generate stage YAML.
+
+    status is one of: complete | timeout | error | compile_failed.
+    result_count is an int (ok) or the string 'unknown'
+    (timeout/error/compile_failed) — a timeout is NOT recorded as 0, because
+    absence of evidence is not evidence of absence.
+    [src: M5 from biopsy recipe — timeout≠0; honest status; D2 from docs/codeql-better-utilization-plan.md §4C]"""
     stage_data = {
         "stage": stage,
-        "status": "degraded" if (timed_out or fallback_reason) else "complete",
+        "status": status,
         "method": method,
         "scope": scope,
         "runtime_seconds": elapsed,
         "result_count": result_count,
-        "timeout": timed_out,
+        "timeout": status == "timeout",
         "artifacts": artifacts,
         "fallback_reason": fallback_reason,
         "limitations": limitations or [],
@@ -161,7 +248,7 @@ def main():
         print(f"  FAIL: API error. Aborting before DB execution.")
         print(err)
         generate_stage_yaml(
-            args.stage, args.method, args.scope, 0, 0, False,
+            args.stage, args.method, args.scope, 0, "unknown", "compile_failed",
             artifacts, "compile-check failed: API error",
             ["compile-check failed — query has API errors, do not retry unchanged"],
             args.hunt_dir,
@@ -178,7 +265,7 @@ def main():
     if timed_out:
         print(f"  TIMEOUT after {elapsed}s")
         generate_stage_yaml(
-            args.stage, args.method, args.scope, elapsed, 0, True,
+            args.stage, args.method, args.scope, elapsed, "unknown", "timeout",
             artifacts,
             args.fallback_reason or f"Query timed out after {args.timeout}s; do NOT retry unchanged",
             args.limitations + ["Timed out — narrow scope or downgrade method before retrying"],
@@ -188,7 +275,7 @@ def main():
     if code != 0:
         print(f"  ERROR (exit code {code})")
         generate_stage_yaml(
-            args.stage, args.method, args.scope, elapsed, 0, False,
+            args.stage, args.method, args.scope, elapsed, "unknown", "error",
             artifacts, f"Query execution failed (exit {code})",
             args.limitations, args.hunt_dir,
         )
@@ -198,13 +285,15 @@ def main():
     # Step 3: decode results
     print(f"[3/4] Decode: {csv_path}")
     result_count = decode_results(args.output, csv_path)
+    if result_count == -1:
+        result_count = "unknown"
     print(f"  {result_count} results")
 
     # Step 4: generate stage YAML
     print(f"[4/4] Generate: stage-{args.stage}.yaml")
     generate_stage_yaml(
         args.stage, args.method, args.scope, elapsed,
-        result_count, False, artifacts,
+        result_count, "complete", artifacts,
         args.fallback_reason, args.limitations, args.hunt_dir,
     )
     print("  Complete")
