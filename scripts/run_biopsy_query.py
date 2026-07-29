@@ -86,8 +86,11 @@ def main() -> int:
         return 1
 
     # 3. decode
-    subprocess.run(["codeql","bqrs","decode",str(bqrs),"--format","csv","--output",str(csv_p)],
-                   capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["codeql","bqrs","decode",str(bqrs),"--format","csv","--output",str(csv_p)],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        _append_matrix(args, compile_s, eval_s, "decode_failed", "unknown")
+        return 1
     try:
         with open(csv_p) as f: count = max(0, len(f.readlines()) - 1)
     except FileNotFoundError:
