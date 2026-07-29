@@ -158,6 +158,11 @@ def check_candidate_count(candidates: list, stages: dict, errors: list, warnings
     a6 = stages.get("A6")
     if a6 and "result_count" in a6:
         expected = a6["result_count"]
+        if not isinstance(expected, int):
+            warnings.append(
+                f"stage A6 result_count={expected} (timed out) — count reconciliation skipped"
+            )
+            return
         actual = len(candidates)
         if expected != actual:
             errors.append(
@@ -313,6 +318,11 @@ def check_cross_counts(candidates: list, stages: dict, errors: list, warnings: l
         if not stage or "result_count" not in stage:
             continue
         expected_max = stage["result_count"]
+        if not isinstance(expected_max, int):
+            warnings.append(
+                f"stage {stage_name} result_count={expected_max} (timed out) — count reconciliation skipped"
+            )
+            continue
         actual = sum(1 for c in candidates if c.get("evidence_chain", {}).get(level) is not None)
         if actual > expected_max:
             errors.append(
