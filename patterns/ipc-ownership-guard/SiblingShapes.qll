@@ -65,6 +65,9 @@ predicate isIpcEntryOverride(FunctionCall fc) {
     .hasQualifiedName("OHOS", "MessageParcel")
 }
 
+// NOTE: ReadPositionOnlyHelper is a profile-specific known non-source exclusion.
+// Hardcoded by name; fragile by design (L1, IPC-specific). Replace with a
+// structural rule if a 3rd false positive of this shape appears.
 predicate isParcelReadFamilyTarget(FunctionCall fc) {
   fc.getTarget().hasDeclaringType() and
   fc.getTarget().getDeclaringType().hasQualifiedName("OHOS", "MessageParcel") and
