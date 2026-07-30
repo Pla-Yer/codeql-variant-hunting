@@ -75,3 +75,15 @@ predicate isIsValidCallingPidCall(FunctionCall fc) {
 predicate isOwnershipGuard(FunctionCall fc) {
   isExtractPidCall(fc) or isIsValidCallingPidCall(fc)
 }
+
+// ---------- Canonical seed interface for Q1 ----------
+// Wraps the existing seed predicates so Q1 can reference a stable
+// canonical name regardless of profile. A source-only profile defines
+// isSeedSinkCall as none().
+predicate isSeedSourceCall(FunctionCall fc) {
+  isReadUint64Call(fc)
+}
+
+predicate isSeedSinkCall(FunctionCall fc) {
+  isCacheOperationCall(fc)
+}
