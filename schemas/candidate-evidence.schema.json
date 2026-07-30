@@ -138,6 +138,7 @@
       "type": "string",
       "enum": [
         "promoted",
+        "supported_static",
         "unresolved",
         "excluded_with_proof",
         "unsupported_by_database"

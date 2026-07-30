@@ -50,11 +50,11 @@ Evidence methods map to confidence levels that cap the classification:
 A candidate with E3 via line-proximity is at most `static_candidate`,
 NOT `high_confidence_static`, regardless of E2/E4a status.
 
-### Reconciling the confidence cap with the classification mapping (F1)
+### Reconciling the confidence cap with the classification mapping
 
 Two independent constraints determine a candidate's realized classification —
 they are NOT redundant, and `supported_static` is the class that sits between
-`static_candidate` and `high_confidence_static`: [src: recipe; F1 finding]
+`static_candidate` and `high_confidence_static`:
 
 - **Confidence taxonomy (above)** = a per-method **CEILING** — the max class a method's
   quality permits, regardless of how much evidence accumulates.
@@ -99,14 +99,16 @@ of E2 status, because E3 is heuristic (not proof).
 | Disposition | Required evidence | Required confidence |
 |-------------|-------------------|---------------------|
 | promoted | E2 + E3 + E4a all achieved | E2 and E3 must be proof-level |
+| supported_static | E2 + E3 achieved (E4a not yet confirmed) | E2 and E3 must be proof-level |
 | unresolved | any (partial evidence) | any |
 | excluded_with_proof | E3 achieved, guard proven safe | E3 must be proof-level |
 | unsupported_by_database | capability unavailable | any |
 
 The validator checks:
 1. `promoted` requires E2, E3, E4a all non-null AND E2/E3 methods are proof-level
-2. `excluded_with_proof` requires E3 non-null AND E3 method is proof-level
-3. If classification exceeds confidence cap → error
+2. `supported_static` requires E2, E3 non-null AND E2/E3 methods are proof-level; if E4a is also achieved it warns to consider `promoted`
+3. `excluded_with_proof` requires E3 non-null AND E3 method is proof-level
+4. If classification exceeds confidence cap → error
 
 ## Disposition tracking
 
@@ -115,6 +117,7 @@ Each candidate has a final disposition:
 | Disposition | Requirement |
 |-------------|-------------|
 | promoted | E2(proof) + E3(proof) + E4a all achieved |
+| supported_static | E2(proof) + E3(proof) achieved, E4a not yet confirmed (awaiting trust-boundary evidence) |
 | unresolved | Partial evidence, needs runtime validation |
 | excluded_with_proof | E3 achieved AND guard proven safe |
 | unsupported_by_database | Capability unavailable |

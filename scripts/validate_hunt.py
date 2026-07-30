@@ -202,8 +202,17 @@ def check_evidence_chain(candidates: list, errors: list, warnings: list):
                     )
 
 
-# Proof-level methods (from canonical-model.yaml confidence_taxonomy)
-PROOF_METHODS = {"localFlow", "localTaint", "IRGuards_dominance", "path_query_actual"}
+# Proof-level methods (from canonical-model.yaml confidence_taxonomy).
+# IRGuards_dominance is the umbrella label; IRGuards (primary) and Dominance
+# (supplementary) are accepted as the specific technique an agent may record.
+PROOF_METHODS = {
+    "localFlow",
+    "localTaint",
+    "IRGuards_dominance",
+    "IRGuards",
+    "Dominance",
+    "path_query_actual",
+}
 
 
 def _is_proof_method(evidence_entry: dict | None) -> bool:
@@ -241,6 +250,30 @@ def check_disposition(candidates: list, errors: list, warnings: list):
                 errors.append(
                     f"{cid}: disposition=promoted but E3 method is not proof-level "
                     f"(got: {chain.get('E3', {}).get('method', 'none') if isinstance(chain.get('E3'), dict) else 'none'})"
+                )
+
+        elif disposition == "supported_static":
+            # E2(proof) + E3(proof) achieved, E4a not yet confirmed.
+            for level in ["E2", "E3"]:
+                if chain.get(level) is None:
+                    errors.append(
+                        f"{cid}: disposition=supported_static but {level} not achieved"
+                    )
+            if not _is_proof_method(chain.get("E2")):
+                errors.append(
+                    f"{cid}: disposition=supported_static but E2 method is not proof-level "
+                    f"(got: {chain.get('E2', {}).get('method', 'none') if isinstance(chain.get('E2'), dict) else 'none'})"
+                )
+            if not _is_proof_method(chain.get("E3")):
+                errors.append(
+                    f"{cid}: disposition=supported_static but E3 method is not proof-level "
+                    f"(got: {chain.get('E3', {}).get('method', 'none') if isinstance(chain.get('E3'), dict) else 'none'})"
+                )
+            # If E4a is also achieved, the candidate should be promoted instead.
+            if chain.get("E4a") is not None:
+                warnings.append(
+                    f"{cid}: disposition=supported_static but E4a is achieved — "
+                    "consider disposition=promoted"
                 )
 
         elif disposition == "excluded_with_proof":

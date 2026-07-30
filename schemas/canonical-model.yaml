@@ -86,7 +86,7 @@ candidate:
         prior_candidate: {type: string}
     disposition:
       type: string
-      enum: [promoted, unresolved, excluded_with_proof, unsupported_by_database]
+      enum: [promoted, supported_static, unresolved, excluded_with_proof, unsupported_by_database]
 
 confidence_taxonomy:
   heuristic:
@@ -96,7 +96,7 @@ confidence_taxonomy:
     methods: [variable_access]
     max_classification: static_candidate
   proof:
-    methods: [localFlow, localTaint, IRGuards_dominance, path_query_actual]
+    methods: [localFlow, localTaint, IRGuards_dominance, IRGuards, Dominance, path_query_actual]
     max_classification: high_confidence_static
   confirmed:
     methods: [runtime_PoC]
@@ -105,6 +105,9 @@ confidence_taxonomy:
 disposition_rules:
   promoted:
     requires_evidence: [E2, E3, E4a]
+    requires_confidence: proof
+  supported_static:
+    requires_evidence: [E2, E3]
     requires_confidence: proof
   unresolved:
     requires_evidence: []
