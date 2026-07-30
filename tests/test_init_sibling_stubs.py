@@ -30,3 +30,18 @@ def test_profile_without_sibling_discovery_gets_stub(tmp_path):
     out = _init(tmp_path, pattern="raw-byte-dereference")
     stub = out / "queries" / "SiblingModel.qll"
     assert stub.exists() and "none()" in stub.read_text()
+
+def test_init_generates_sibling_scope_for_ipc_profile(tmp_path):
+    # ipc-ownership-guard profile ships sibling_discovery.enabled -> init must
+    # activate Task 6's dormant SiblingScope-generation path and emit the .qll.
+    out = _init(tmp_path)
+    scope = out / "queries" / "SiblingScope.qll"
+    assert scope.exists(), "SiblingScope.qll not generated — dormant path not activated"
+    text = scope.read_text()
+    assert "isSiblingDiscoveryScope" in text
+    assert "isSiblingDiscoveryChallengeScope" in text
+
+def test_init_does_not_generate_sibling_scope_without_block(tmp_path):
+    # raw-byte-dereference has no sibling_discovery -> no SiblingScope.qll
+    out = _init(tmp_path, pattern="raw-byte-dereference")
+    assert not (out / "queries" / "SiblingScope.qll").exists()

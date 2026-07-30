@@ -50,3 +50,54 @@ variant_dimensions:
   - renamed ExtractPid wrappers or alternative pid-extraction idioms
   - guard variants (IsValidCallingPid wrapper vs inline ExtractPid == callingPid)
   - alternative flow shapes (field, cast, alias, multi-hop)
+sibling_discovery:
+  enabled: true
+  scope:
+    pattern_syntax: codeql_matches
+    include:
+      - "foundation/graphic/graphic_2d/%_stub.cpp"
+      - "foundation/graphic/graphic_2d/%/%_stub.cpp"
+    exclude:
+      - "%/test/%"
+      - "%/tests/%"
+      - "%/mock/%"
+      - "%/fuzz/%"
+  challenge_scope:
+    pattern_syntax: codeql_matches
+    include:
+      - "foundation/graphic/graphic_2d/%.cpp"
+      - "foundation/graphic/graphic_2d/%/%.cpp"
+    exclude:
+      - "%/test/%"
+      - "%/tests/%"
+      - "%/mock/%"
+      - "%/fuzz/%"
+  entry_contract:
+    function_name: OnRemoteRequest
+    must_be_override: true
+    input_parcel_parameter:
+      index: 1
+      expected_name: data
+      expected_type_name: MessageParcel
+  queries:
+    inventory: s1a-sibling-shape-inventory.ql
+    classify: s1b-sibling-classify.ql
+    challenge: q5f-sibling-coverage.ql
+  shape_library: SiblingShapes.qll
+  known_canaries:
+    - id: seed-source
+      selector: {role: source, api_qualified_name: "OHOS::MessageParcel::ReadUint64"}
+      expected: {s1a: hit, s1b_decision: keep, reason_code: SOURCE_KEEP}
+    - id: seed-sink
+      selector: {role: sink, api_qualified_name: "OHOS::Rosen::ClearUifirstCache"}
+      expected: {s1a: hit, s1b_decision: keep, reason_code: SINK_COOCCURRENCE_CANDIDATE}
+    - id: known-source-sibling
+      selector: {role: source, api_qualified_name: "OHOS::MessageParcel::ReadInt32"}
+      expected: {s1a: hit, s1b_decision: keep, reason_code: SOURCE_KEEP}
+    - id: reply-negative
+      fixture_only: true
+      selector:
+        role: source
+        api_qualified_name: "OHOS::MessageParcel::ReadInt32"
+        # relative_file_pattern / start_line added per-target when stable
+      expected: {s1a: hit, s1b_decision: drop, reason_code: SOURCE_RECEIVER_KNOWN_NON_INPUT}
