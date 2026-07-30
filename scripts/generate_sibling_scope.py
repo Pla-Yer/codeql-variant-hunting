@@ -32,22 +32,20 @@ def generate_sibling_scope(profile_sibling: dict, out_path: Path) -> None:
     challenge = profile_sibling["challenge_scope"]
     _check(scope["include"], "scope")
     _check(challenge["include"], "challenge_scope")
+    scope_excl = f"\n  and\n  {_excludes(scope['exclude'])}" if scope["exclude"] else ""
+    challenge_excl = f"\n  and\n  {_excludes(challenge['exclude'])}" if challenge["exclude"] else ""
     text = f'''import cpp
 
 predicate isSiblingDiscoveryScope(FunctionCall fc) {{
   (
     {_clauses(scope["include"])}
-  )
-  and
-  {_excludes(scope["exclude"])}
+  ){scope_excl}
 }}
 
 predicate isSiblingDiscoveryChallengeScope(FunctionCall fc) {{
   (
     {_clauses(challenge["include"])}
-  )
-  and
-  {_excludes(challenge["exclude"])}
+  ){challenge_excl}
 }}
 '''
     out_path.write_text(text, encoding="utf-8")
