@@ -126,3 +126,84 @@ predicate classifyInputParcelReceiver(FunctionCall fc, string receiverClass, str
 // SiblingShapes must NOT import SiblingModel. This predicate is only used by
 // s1b (classifySink) where it calls classifySource("keep"). For Q1 reuse it is
 // regenerated inside SiblingModel. Keep here for s1b only.
+
+// ---------- S1b callsite classifiers (I-1 drift fix) ----------
+// classifySource / classifySink are defined HERE (in this importable .qll) so
+// that BOTH s1b-sibling-classify.ql (production) AND
+// tests/s1-sibling/s1b-classify-test.ql (test) import the SAME definitions —
+// the test exercises the production classifier directly, eliminating the
+// duplicated-copy drift risk flagged in the Task-10 review (I-1).
+//
+// Layering note: SiblingShapes is L1; these classifiers are L2 profile logic.
+// Placing them here is a deliberate, minimal concession — this is the only .qll
+// both consumers already import, and the single-definition guarantee is
+// preferable to maintaining byte-identical copies (which no automated check
+// could guard against drift).
+//
+// Relational disjunction (not if-then-else) binds the string output params —
+// CodeQL 2.26.1 does not bind string predicate parameters via `if cond then
+// x = "lit"` then-branches (Task-9 lesson). Each disjunct is one
+// mutually-exclusive branch of the original if-then-else and calls the SAME
+// Task-8 APIs defined above (isIpcEntryOverride, isParcelReadFamilyTarget,
+// classifyInputParcelReceiver). Decision order per §8.5: IPC-entry (1) →
+// read-family (2) → receiver (3-5), preserved exactly.
+
+predicate classifySource(FunctionCall fc, string decision, string reasonCode, string reasonDetail) {
+  isSiblingDiscoveryScope(fc) and
+  isSiblingShapeCandidate(fc, "writable_first_lvalue_ref", "source") and
+  (
+    (not isIpcEntryOverride(fc) and
+     decision = "drop" and reasonCode = "SOURCE_NOT_IPC_ENTRY" and
+     reasonDetail = "enclosing fn does not satisfy the IPC entry contract")
+    or
+    (isIpcEntryOverride(fc) and not isParcelReadFamilyTarget(fc) and
+     decision = "drop" and reasonCode = "SOURCE_TARGET_NOT_READ_FAMILY" and
+     reasonDetail = "target is not a configured MessageParcel Read-family API")
+    or
+    (isIpcEntryOverride(fc) and isParcelReadFamilyTarget(fc) and
+     classifyInputParcelReceiver(fc, "input", _) and
+     decision = "keep" and reasonCode = "SOURCE_KEEP" and
+     reasonDetail = "IPC entry + Read-family target + input Parcel receiver")
+    or
+    (isIpcEntryOverride(fc) and isParcelReadFamilyTarget(fc) and
+     classifyInputParcelReceiver(fc, "known_non_input", _) and
+     decision = "drop" and reasonCode = "SOURCE_RECEIVER_KNOWN_NON_INPUT" and
+     reasonDetail = "receiver is a known non-input Parcel")
+    or
+    (isIpcEntryOverride(fc) and isParcelReadFamilyTarget(fc) and
+     not classifyInputParcelReceiver(fc, "input", _) and
+     not classifyInputParcelReceiver(fc, "known_non_input", _) and
+     decision = "unknown" and reasonCode = "SOURCE_RECEIVER_UNSUPPORTED" and
+     reasonDetail = "receiver form is outside the v1 alias model")
+  )
+}
+
+predicate classifySink(FunctionCall fc, string decision, string reasonCode, string reasonDetail) {
+  isSiblingDiscoveryScope(fc) and
+  isSiblingShapeCandidate(fc, "uint64_key_no_calling_pid", "sink") and
+  (
+    (exists(FunctionCall src |
+       classifySource(src, "keep", _, _) and
+       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
+     decision = "keep" and reasonCode = "SINK_COOCCURRENCE_CANDIDATE" and
+     reasonDetail = "co-occurs with a kept source candidate in the same function")
+    or
+    (not exists(FunctionCall src |
+       classifySource(src, "keep", _, _) and
+       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
+     exists(FunctionCall src |
+       classifySource(src, "unknown", _, _) and
+       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
+     decision = "unknown" and reasonCode = "SINK_SOURCE_CONTEXT_UNRESOLVED" and
+     reasonDetail = "only unresolved source candidates in the same function")
+    or
+    (not exists(FunctionCall src |
+       classifySource(src, "keep", _, _) and
+       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
+     not exists(FunctionCall src |
+       classifySource(src, "unknown", _, _) and
+       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
+     decision = "drop" and reasonCode = "SINK_NO_SOURCE_COOCCURRENCE" and
+     reasonDetail = "no kept or unresolved source candidate in the same function")
+  )
+}

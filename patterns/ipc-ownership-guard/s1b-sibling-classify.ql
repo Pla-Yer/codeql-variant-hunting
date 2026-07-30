@@ -9,72 +9,14 @@ import VariantModel
 import SiblingShapes
 import SiblingIdentity
 
-// classifySource / classifySink use a relational disjunction (not if-then-else)
-// to bind their string output parameters — CodeQL 2.26.1 does not bind string
-// predicate parameters via `if cond then x = "lit"` then-branches (the brief's
-// verbatim if-then-else form fails to compile, see report). The decision tree
-// semantics are preserved exactly: each disjunct is one mutually-exclusive
-// branch of the original if-then-else, and calls the SAME Task-8 APIs
-// (isIpcEntryOverride, isParcelReadFamilyTarget, classifyInputParcelReceiver).
-predicate classifySource(FunctionCall fc, string decision, string reasonCode, string reasonDetail) {
-  isSiblingDiscoveryScope(fc) and
-  isSiblingShapeCandidate(fc, "writable_first_lvalue_ref", "source") and
-  (
-    (not isIpcEntryOverride(fc) and
-     decision = "drop" and reasonCode = "SOURCE_NOT_IPC_ENTRY" and
-     reasonDetail = "enclosing fn does not satisfy the IPC entry contract")
-    or
-    (isIpcEntryOverride(fc) and not isParcelReadFamilyTarget(fc) and
-     decision = "drop" and reasonCode = "SOURCE_TARGET_NOT_READ_FAMILY" and
-     reasonDetail = "target is not a configured MessageParcel Read-family API")
-    or
-    (isIpcEntryOverride(fc) and isParcelReadFamilyTarget(fc) and
-     classifyInputParcelReceiver(fc, "input", _) and
-     decision = "keep" and reasonCode = "SOURCE_KEEP" and
-     reasonDetail = "IPC entry + Read-family target + input Parcel receiver")
-    or
-    (isIpcEntryOverride(fc) and isParcelReadFamilyTarget(fc) and
-     classifyInputParcelReceiver(fc, "known_non_input", _) and
-     decision = "drop" and reasonCode = "SOURCE_RECEIVER_KNOWN_NON_INPUT" and
-     reasonDetail = "receiver is a known non-input Parcel")
-    or
-    (isIpcEntryOverride(fc) and isParcelReadFamilyTarget(fc) and
-     not classifyInputParcelReceiver(fc, "input", _) and
-     not classifyInputParcelReceiver(fc, "known_non_input", _) and
-     decision = "unknown" and reasonCode = "SOURCE_RECEIVER_UNSUPPORTED" and
-     reasonDetail = "receiver form is outside the v1 alias model")
-  )
-}
-
-predicate classifySink(FunctionCall fc, string decision, string reasonCode, string reasonDetail) {
-  isSiblingDiscoveryScope(fc) and
-  isSiblingShapeCandidate(fc, "uint64_key_no_calling_pid", "sink") and
-  (
-    (exists(FunctionCall src |
-       classifySource(src, "keep", _, _) and
-       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
-     decision = "keep" and reasonCode = "SINK_COOCCURRENCE_CANDIDATE" and
-     reasonDetail = "co-occurs with a kept source candidate in the same function")
-    or
-    (not exists(FunctionCall src |
-       classifySource(src, "keep", _, _) and
-       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
-     exists(FunctionCall src |
-       classifySource(src, "unknown", _, _) and
-       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
-     decision = "unknown" and reasonCode = "SINK_SOURCE_CONTEXT_UNRESOLVED" and
-     reasonDetail = "only unresolved source candidates in the same function")
-    or
-    (not exists(FunctionCall src |
-       classifySource(src, "keep", _, _) and
-       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
-     not exists(FunctionCall src |
-       classifySource(src, "unknown", _, _) and
-       src.getEnclosingFunction() = fc.getEnclosingFunction()) and
-     decision = "drop" and reasonCode = "SINK_NO_SOURCE_COOCCURRENCE" and
-     reasonDetail = "no kept or unresolved source candidate in the same function")
-  )
-}
+// classifySource / classifySink are defined in SiblingShapes.qll (imported
+// above) and shared with tests/s1-sibling/s1b-classify-test.ql — both the
+// production query and the test call the SAME predicate definitions, so the
+// test exercises the production classifier directly (I-1 drift fix). They use
+// a relational disjunction (not if-then-else) to bind their string output
+// parameters — CodeQL 2.26.1 does not bind string predicate parameters via
+// `if cond then x = "lit"` then-branches. Decision order per §8.5: IPC-entry
+// (1) → read-family (2) → receiver (3-5), preserved exactly.
 
 // Wrapper helpers for the receiver_class / receiver_reason columns. The brief's
 // verbatim WHERE used `if classifyInputParcelReceiver(...) then true else (cls="n/a")`
