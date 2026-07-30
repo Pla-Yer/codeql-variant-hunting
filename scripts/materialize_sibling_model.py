@@ -2,6 +2,7 @@
 """L0: atomic S1b materialization. Validate -> generate -> compile -> probe -> atomic replace."""
 from __future__ import annotations
 import sys, hashlib, json, subprocess, os, shutil, tempfile
+from datetime import datetime
 from pathlib import Path
 import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -13,7 +14,21 @@ NONE_STUB = ("import cpp\nimport SiblingIdentity\n"
              "predicate isSiblingSourceCall(FunctionCall fc) { none() }\n"
              "predicate isSiblingSinkCall(FunctionCall fc) { none() }\n")
 
+def _archive_prior(hunt: Path) -> None:
+    q = hunt / "queries" / "SiblingModel.qll"
+    if not q.exists():
+        return
+    try:
+        if q.read_text(encoding="utf-8") == NONE_STUB:
+            return
+    except Exception:
+        return
+    d = hunt / "diagnostics" / "previous-sibling-model"
+    d.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(q, d / f"SiblingModel.{datetime.now().strftime('%Y%m%dT%H%M%S%f')}.qll")
+
 def _write_none(hunt: Path) -> None:
+    _archive_prior(hunt)
     (hunt / "queries" / "SiblingModel.qll").write_text(NONE_STUB, encoding="utf-8")
 
 def _compile_check(model_path: Path) -> int:
@@ -38,9 +53,13 @@ def _compile_check(model_path: Path) -> int:
         return r.returncode
 
 def _semantic_probe(hunt: Path, keep_keys: set) -> tuple[int, set]:
-    # Run a probe query importing SiblingModel; collect matched candidate_keys.
-    # For unit tests this is monkeypatched. Real impl runs a QL probe against the
-    # target DB and asserts the matched set equals the keep set.
+    # DEFERRED: this is a placeholder that always passes. The real I3 enforcement
+    # (generated model matches == S1b keep set) happens at VALIDATION time via
+    # check_q1_sibling_subset_s1b_keep (Task 23 / validator), NOT here. The
+    # materializer's compile-check (step 11) IS real and catches syntax/duplicate-
+    # clause issues; a broken-but-compiling model (e.g. extra clause matching an
+    # unkept callsite) is caught by the validator before V7. Do not remove this
+    # note until Task 23 is implemented AND a runtime DB-backed probe is added.
     return (0, keep_keys)
 
 VALID_DECISIONS = {"keep", "drop", "unknown"}

@@ -65,6 +65,32 @@ def test_compile_failure_installs_none_stub(tmp_path, monkeypatch):
     assert s["status"] == "compile_failed"
     assert "none()" in (h/"queries"/"SiblingModel.qll").read_text()
 
+def test_failure_archives_prior_model(tmp_path, monkeypatch):
+    h = tmp_path / "hunt"; (h/"results").mkdir(parents=True)
+    (h/"queries").mkdir(parents=True)
+    prior = ("import cpp\nimport SiblingIdentity\n"
+             "predicate isSiblingSourceCall(FunctionCall fc) { someClause(fc) }\n")
+    (h/"queries"/"SiblingModel.qll").write_text(prior)
+    (h/"stage-S1a.yaml").write_text(yaml.dump({"stage":"S1a","status":"complete"}))
+    (h/"stage-S1b.yaml").write_text(yaml.dump({"stage":"S1b","status":"query_complete"}))
+    _write_csv(h/"results"/"s1a.csv", COMMON, [ROW])
+    # s1b has a DIFFERENT candidate (extra row) -> set mismatch -> failure path
+    extra = dict(ROW, start_line="99")
+    _write_csv(h/"results"/"s1b.csv", S1B_FIELDS, [ROW, extra])
+    import materialize_sibling_model as m
+    monkeypatch.setattr(m, "_compile_check", lambda model: 0)
+    monkeypatch.setattr(m, "_semantic_probe", lambda hunt, keep: (0, set()))
+    rc = m.materialize(h)
+    assert rc != 0
+    # prior active model archived for forensics
+    arch_dir = h / "diagnostics" / "previous-sibling-model"
+    assert arch_dir.is_dir()
+    archived = list(arch_dir.glob("SiblingModel.*.qll"))
+    assert len(archived) == 1
+    assert archived[0].read_text() == prior
+    # active model is the none() stub (safety preserved)
+    assert (h/"queries"/"SiblingModel.qll").read_text() == NONE_STUB
+
 def test_real_compile_path_end_to_end(tmp_path):
     """Real (non-monkeypatched) codeql compile: proves the materializer's
     compile path genuinely works end-to-end. Generates a real SiblingModel.qll
