@@ -27,7 +27,8 @@ ROW = {"relative_file":"a.cpp","start_line":"10","start_column":"3","end_line":"
 
 NONE_STUB = ("import cpp\nimport SiblingIdentity\n"
              "predicate isSiblingSourceCall(FunctionCall fc) { none() }\n"
-             "predicate isSiblingSinkCall(FunctionCall fc) { none() }\n")
+             "predicate isSiblingSinkCall(FunctionCall fc) { none() }\n"
+             "predicate siblingDiscoveryRecord(FunctionCall fc, string candidateKey, string candidateRole, string shapeId, string reasonCode) { none() }\n")
 
 def test_candidate_set_mismatch_fails(tmp_path, monkeypatch):
     h = tmp_path / "hunt"; (h/"results").mkdir(parents=True)
@@ -158,3 +159,49 @@ def test_real_compile_path_end_to_end(tmp_path):
                         str(probe), "--search-path", str(h / "queries")],
                        capture_output=True, text=True)
     assert r.returncode == 0, f"real probe compile failed:\nSTDOUT:{r.stdout}\nSTDERR:{r.stderr}"
+
+def test_none_stub_has_all_three_predicates():
+    """I-1 regression (content half): the materializer's failure-path NONE_STUB
+    must carry all three SiblingModel predicates (spec §12.1) — isSiblingSourceCall,
+    isSiblingSinkCall, siblingDiscoveryRecord — each as none(). init_hunt.py's stub
+    has all three; the materializer's NONE_STUB must match, else Q1
+    (q1-sibling-test.ql: `import SiblingModel` + `siblingDiscoveryRecord(...)`)
+    cannot compile against the failure-path stub (§16.3 seed-only-after-failure)."""
+    import re
+    import materialize_sibling_model as m
+    stub = m.NONE_STUB
+    for pred in ("isSiblingSourceCall", "isSiblingSinkCall", "siblingDiscoveryRecord"):
+        assert f"predicate {pred}(" in stub, f"NONE_STUB missing predicate {pred}"
+    # Every predicate body in the stub must be exactly none() (no real clauses).
+    bodies = re.findall(r"predicate\s+\w+\([^)]*\)\s*\{\s*none\(\)\s*\}", stub)
+    assert len(bodies) == 3, (
+        f"expected 3 none()-bodied predicates, found {len(bodies)} in:\n{stub}")
+
+def test_none_stub_compiles_with_sibling_discovery_record_probe(tmp_path):
+    """I-1 regression (compile half): the materializer's failure-path NONE_STUB
+    must be compile-valid AND export a callable `siblingDiscoveryRecord`, so Q1
+    (q1-sibling-test.ql: `import SiblingModel` + `siblingDiscoveryRecord(...)`)
+    compiles against the stub after a materialization failure (§16.3). Mirrors
+    the real-compile path in test_real_compile_path_end_to_end."""
+    if not shutil.which("codeql"):
+        pytest.skip("codeql CLI not available; cannot verify NONE_STUB compiles")
+    ref = Path("references/sibling-discovery")
+    qd = tmp_path / "queries"
+    qd.mkdir(parents=True)
+    for name in ("SiblingIdentity.qll", "qlpack.yml", "codeql-pack.lock.yml"):
+        shutil.copy(ref / name, qd / name)
+    import materialize_sibling_model as m
+    (qd / "SiblingModel.qll").write_text(m.NONE_STUB, encoding="utf-8")
+    # Probe mirrors q1-sibling-test.ql's usage: import SiblingModel + call
+    # siblingDiscoveryRecord(fc, candidateKey, candidateRole, shapeId, reasonCode).
+    (qd / "probe.ql").write_text(
+        "import SiblingModel\n"
+        "from FunctionCall fc, string candidateKey, string candidateRole,\n"
+        "     string shapeId, string reasonCode\n"
+        "where siblingDiscoveryRecord(fc, candidateKey, candidateRole, shapeId, reasonCode)\n"
+        "select candidateKey, candidateRole, shapeId, reasonCode\n",
+        encoding="utf-8")
+    r = subprocess.run(["codeql", "query", "compile", "--check-only",
+                        str(qd / "probe.ql"), "--search-path", str(qd)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, f"NONE_STUB probe compile failed:\nSTDOUT:{r.stdout}\nSTDERR:{r.stderr}"

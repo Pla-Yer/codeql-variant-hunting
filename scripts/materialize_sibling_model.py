@@ -12,7 +12,8 @@ from generate_sibling_callsite_model import generate
 CODEQL = "codeql"
 NONE_STUB = ("import cpp\nimport SiblingIdentity\n"
              "predicate isSiblingSourceCall(FunctionCall fc) { none() }\n"
-             "predicate isSiblingSinkCall(FunctionCall fc) { none() }\n")
+             "predicate isSiblingSinkCall(FunctionCall fc) { none() }\n"
+             "predicate siblingDiscoveryRecord(FunctionCall fc, string candidateKey, string candidateRole, string shapeId, string reasonCode) { none() }\n")
 
 def _archive_prior(hunt: Path) -> None:
     # Best-effort forensics: diagnostics must NEVER block the none() stub from
