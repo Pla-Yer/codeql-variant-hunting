@@ -443,3 +443,79 @@ def test_materialized_s1b_blocked_passes_schema_validation(tmp_path, monkeypatch
     r = _run(h)
     assert r.returncode == 0, f"validator failed:\n{r.stdout}"
     assert "schema violation" not in r.stdout
+
+
+# ===== I3: q1-sibling.csv keep set == s1b keep set (Task 23) =====
+#
+# The Q1 test query joins its sibling callsites with siblingDiscoveryRecord
+# (one disjunct per S1b keep row) and emits results/q1-sibling.csv. The I3
+# invariant asserts {(candidate_key, role) in q1-sibling.csv} == {(candidate_key,
+# role) in s1b.csv where decision=keep}. A generated model that omits a kept
+# callsite OR matches an unkept one is caught here. The role is part of the key
+# because a candidate could be classified as both source and sink.
+
+def _write_q1_sibling_csv(h, rows):
+    """Write results/q1-sibling.csv in the schema emitted by the Q1 query's
+    SELECT (candidate_key, candidate_role, shape_id, classifier_reason_code,
+    relative_file, start_line, start_column, q1_candidate_id). The validator
+    reads columns 0 (candidate_key) and 1 (candidate_role) by position, so the
+    header names are not load-bearing — the real codeql decoder emits camelCase
+    bound-variable names; the test fixture mirrors the column ORDER."""
+    from sibling_csv import candidate_key
+    (h / "results").mkdir(parents=True, exist_ok=True)
+    p = h / "results" / "q1-sibling.csv"
+    fields = ["candidate_key", "candidate_role", "shape_id", "reason_code",
+              "relative_file", "start_line", "start_column", "q1_candidate_id"]
+    with p.open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        for r in rows:
+            row = dict(r)
+            row["candidate_key"] = r.get("candidate_key") or candidate_key(r)
+            row["candidate_role"] = r.get("candidate_role", "")
+            row["q1_candidate_id"] = "q1:" + str(r.get("start_line", ""))
+            w.writerow(row)
+
+
+def test_check_q1_sibling_subset_s1b_keep_pass(tmp_path):
+    """I3: q1-sibling.csv {(candidate_key, role)} == s1b keep set -> valid."""
+    h = tmp_path / "hunt"; h.mkdir()
+    _make_valid_baseline(h)
+    _write_profile(h, enabled=True)
+    _make_valid_s1(h)
+    keep = [r for r in CANARY_ROWS if r.get("decision") == "keep"]
+    _write_q1_sibling_csv(h, keep)
+    r = _run(h)
+    assert r.returncode == 0, f"expected valid but:\n{r.stdout}\n{r.stderr}"
+
+
+def test_check_q1_sibling_subset_s1b_keep_mismatch_fails(tmp_path):
+    """I3: q1-sibling.csv has a (candidate_key, role) pair not in s1b keep set
+    (a generated model that matches an unkept callsite) -> error, not warning."""
+    h = tmp_path / "hunt"; h.mkdir()
+    _make_valid_baseline(h)
+    _write_profile(h, enabled=True)
+    _make_valid_s1(h)
+    keep = [dict(r) for r in CANARY_ROWS if r.get("decision") == "keep"]
+    extra = dict(keep[0])
+    extra["candidate_key"] = "deadbeef" * 16  # 96-hex-char, not in s1b keep set
+    extra["start_line"] = "999"
+    _write_q1_sibling_csv(h, keep + [extra])
+    r = _run(h)
+    assert r.returncode == 1, f"expected I3 error but got valid:\n{r.stdout}"
+    assert "check_q1_sibling_subset_s1b_keep" in r.stdout
+
+
+def test_check_q1_sibling_subset_s1b_keep_missing_callsite_fails(tmp_path):
+    """I3: a kept s1b callsite absent from q1-sibling.csv (a generated model
+    that omits a kept callsite) -> error."""
+    h = tmp_path / "hunt"; h.mkdir()
+    _make_valid_baseline(h)
+    _write_profile(h, enabled=True)
+    _make_valid_s1(h)
+    keep = [r for r in CANARY_ROWS if r.get("decision") == "keep"]
+    # Drop one keep row from q1-sibling.csv -> s1b keep set has a pair q1 lacks.
+    _write_q1_sibling_csv(h, keep[:-1])
+    r = _run(h)
+    assert r.returncode == 1, f"expected I3 error but got valid:\n{r.stdout}"
+    assert "check_q1_sibling_subset_s1b_keep" in r.stdout

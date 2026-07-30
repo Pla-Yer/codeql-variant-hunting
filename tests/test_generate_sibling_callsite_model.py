@@ -1,6 +1,7 @@
 # tests/test_generate_sibling_callsite_model.py
 import sys; sys.path.insert(0, "scripts")
 from generate_sibling_callsite_model import generate
+from sibling_csv import candidate_key
 from pathlib import Path
 
 ROWS = [
@@ -29,3 +30,21 @@ def test_no_profile_imports(tmp_path):
     generate(ROWS, out)
     t = out.read_text()
     assert "SiblingShapes" not in t and "VariantModel" not in t
+
+def test_emits_sibling_discovery_record_with_keep_provenance(tmp_path):
+    """C1: the generator must emit siblingDiscoveryRecord (spec §12.2) — one
+    disjunct per keep row — carrying the keep row's candidate_key/role/shape_id/
+    reason_code so Q1 can join callsites back to their S1b provenance."""
+    out = tmp_path / "SiblingModel.qll"
+    generate(ROWS, out)
+    t = out.read_text()
+    assert "predicate siblingDiscoveryRecord(FunctionCall fc, string candidateKey, string candidateRole, string shapeId, string reasonCode)" in t
+    ck = candidate_key(ROWS[0])
+    short = ck[:4]
+    # one disjunct per keep row, joining the row's matchesCandidate_<short>
+    assert f"matchesCandidate_{short}(fc)" in t
+    # the disjunct binds the keep row's full candidate_key + role + shape + reason
+    assert f'candidateKey = "{ck}"' in t
+    assert 'candidateRole = "source"' in t
+    assert 'shapeId = "writable_first_lvalue_ref"' in t
+    assert 'reasonCode = "SOURCE_KEEP"' in t

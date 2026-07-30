@@ -570,6 +570,65 @@ def check_s1_canaries(canaries: list, s1a_rows: list, s1b_rows: list,
                     )
 
 
+def check_q1_sibling_subset_s1b_keep(hunt_dir: Path, s1b_rows: list,
+                                     errors: list, warnings: list) -> None:
+    """I3 (load-bearing): the Q1 sibling provenance set must equal the S1b keep set.
+
+    Q1 joins its sibling callsites with `siblingDiscoveryRecord` (one disjunct
+    per S1b keep row, materialized by generate_sibling_callsite_model.py) and
+    emits results/q1-sibling.csv. This check asserts:
+
+        {(candidate_key, role) in results/q1-sibling.csv}
+            == {(candidate_key, role) in s1b.csv where decision=keep}
+
+    The role is part of the key because a callsite could be classified as both
+    source and sink (two keep rows, two candidate_keys). Mismatch catches a
+    generated model that OMITS a kept callsite (Q1 set is missing a pair) OR
+    MATCHES an unkept one (Q1 set has an extra pair). The materializer's
+    `_semantic_probe` is defense-in-depth; THIS is the load-bearing I3 check.
+
+    Only enforced when S1b status=complete (the q1-sibling.csv is emitted by Q1
+    joining the materialized siblingDiscoveryRecord, which only exists after S1b
+    completes). When S1b is complete but q1-sibling.csv is absent (Q1 has not
+    run), the invariant cannot be checked — warn, do not error, so a
+    post-materialize/pre-Q1 validate does not false-positive.
+    """
+    import csv as _csv
+    q1_csv = hunt_dir / "results" / "q1-sibling.csv"
+    if not q1_csv.exists():
+        warnings.append(
+            "check_q1_sibling_subset_s1b_keep: results/q1-sibling.csv missing "
+            "(I3 unchecked — Q1 has not emitted provenance yet)"
+        )
+        return
+    q1_pairs: set[tuple[str, str]] = set()
+    with q1_csv.open() as f:
+        reader = _csv.reader(f)
+        next(reader, None)  # skip header (codeql decoder emits a header row)
+        for row in reader:
+            if len(row) < 2:
+                continue
+            # Column 0 = candidate_key, column 1 = candidate_role (by SELECT
+            # position; header names from the codeql decoder are not load-bearing).
+            q1_pairs.add((row[0], row[1]))
+    keep_pairs = {
+        (_candidate_key(r), r.get("candidate_role", ""))
+        for r in s1b_rows if r.get("decision") == "keep"
+    }
+    if q1_pairs != keep_pairs:
+        missing = keep_pairs - q1_pairs
+        extra = q1_pairs - keep_pairs
+        parts = []
+        if missing:
+            parts.append(f"missing_from_q1={sorted(missing)}")
+        if extra:
+            parts.append(f"extra_in_q1={sorted(extra)}")
+        errors.append(
+            "check_q1_sibling_subset_s1b_keep: q1-sibling.csv "
+            "{(candidate_key, role)} != s1b keep set (I3) — " + ", ".join(parts)
+        )
+
+
 def check_s1_invariants(stages: dict, hunt_dir: Path, candidates: list,
                         sd_enabled: bool, errors: list, warnings: list) -> None:
     """Dispatch the S1 invariants. Only enforced when sibling_discovery is
@@ -604,9 +663,12 @@ def check_s1_invariants(stages: dict, hunt_dir: Path, candidates: list,
     check_s1b_decision_functional(b, errors, warnings)
     check_materialized_model(hunt_dir, errors, warnings)
     check_s1_canaries(_load_canaries(hunt_dir), a, b, errors, warnings)
-    # TODO(Task 23): check_q1_sibling_subset_s1b_keep (I3) — verify
-    # q1-sibling.csv candidate set == S1b keep set. Requires q1-sibling.csv
-    # emitted by Q1 integration (Task 17), not yet built.
+    # I3 (load-bearing): q1-sibling.csv keep set == s1b keep set. Catches a
+    # generated SiblingModel that omits a kept callsite OR matches an unkept
+    # one. The materializer's _semantic_probe is defense-in-depth; THIS is the
+    # real enforcer. Requires results/q1-sibling.csv emitted by Q1 joining the
+    # materialized siblingDiscoveryRecord (Task 17 + Task 13 generator).
+    check_q1_sibling_subset_s1b_keep(hunt_dir, b, errors, warnings)
 
 
 def _candidate_key(row: dict) -> str:

@@ -24,12 +24,32 @@ def _clause(row: dict) -> str:
   orderedParameterTypes(fc.getTarget()) = "{pt}"
 }}'''
 
+def _disjunct(row: dict) -> str:
+    """One siblingDiscoveryRecord disjunct per keep row (spec §12.2).
+
+    Joins the row's matchesCandidate_<short> predicate (callsite-exact match)
+    to the row's S1b provenance — candidate_key / role / shape_id / reason_code
+    — so the Q1 query can select a callsite's provenance by joining with
+    siblingDiscoveryRecord(fc, ck, role, shape, reason)."""
+    short = candidate_key(row)[:4]
+    ck = _esc(candidate_key(row))
+    role = _esc(row.get("candidate_role", ""))
+    shape = _esc(row.get("shape_id", ""))
+    reason = _esc(row.get("reason_code", ""))
+    return (f"  matchesCandidate_{short}(fc) and "
+            f'candidateKey = "{ck}" and '
+            f'candidateRole = "{role}" and '
+            f'shapeId = "{shape}" and '
+            f'reasonCode = "{reason}"')
+
 def generate(keep_rows: list[dict], out_path: Path) -> None:
     src = [r for r in keep_rows if r.get("candidate_role") == "source"]
     snk = [r for r in keep_rows if r.get("candidate_role") == "sink"]
     clauses = [_clause(r) for r in keep_rows]
+    disjuncts = [_disjunct(r) for r in keep_rows]
     src_refs = "  or ".join(f"matchesCandidate_{candidate_key(r)[:4]}(fc)" for r in src) or "none()"
     snk_refs = "  or ".join(f"matchesCandidate_{candidate_key(r)[:4]}(fc)" for r in snk) or "none()"
+    disj_body = " or\n".join(disjuncts) if disjuncts else "none()"
     text = "import cpp\nimport SiblingIdentity\n\n"
     text += "\n\n".join(clauses)
     text += f'''
@@ -40,6 +60,10 @@ predicate isSiblingSourceCall(FunctionCall fc) {{
 
 predicate isSiblingSinkCall(FunctionCall fc) {{
   {snk_refs}
+}}
+
+predicate siblingDiscoveryRecord(FunctionCall fc, string candidateKey, string candidateRole, string shapeId, string reasonCode) {{
+{disj_body}
 }}
 '''
     out_path.write_text(text, encoding="utf-8")

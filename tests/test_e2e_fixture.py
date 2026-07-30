@@ -200,6 +200,37 @@ def _verify_expected_baselines(hunt: Path) -> None:
         "against the generated .qll:\n" + r.stdout + "\n" + r.stderr)
 
 
+def _run_q1_emit_q1_sibling_csv(hunt: Path, db: Path) -> None:
+    """Run the Q1 test query against the mirror qlpack and decode to
+    results/q1-sibling.csv (the I3 provenance artifact).
+
+    The Q1 query imports GENERATED .qll (SiblingModel with
+    siblingDiscoveryRecord) that lives in <hunt>/queries/ but the query sits in
+    <hunt>/tests/s1-sibling/ (a separate test pack). To resolve imports the
+    test pack is copied INTO the mirror qlpack at <hunt>/queries/tests/s1-sibling/
+    (same copy strategy as _verify_expected_baselines), then `codeql query run`
+    + `codeql bqrs decode` produce the CSV. No stage YAML is written —
+    q1-sibling.csv is a provenance artifact, not a stage result."""
+    import csv as _csv
+    mirror = hunt / "queries"
+    tp_dest = mirror / "tests" / "s1-sibling"
+    tp_dest.parent.mkdir(parents=True, exist_ok=True)
+    if tp_dest.exists():
+        shutil.rmtree(tp_dest)
+    shutil.copytree(hunt / "tests" / "s1-sibling", tp_dest)
+    q1_ql = tp_dest / "q1-sibling-test.ql"
+    bqrs = hunt / "results" / "q1-sibling.bqrs"
+    csv_p = hunt / "results" / "q1-sibling.csv"
+    r = subprocess.run([CODEQL, "query", "run", "--database", str(db),
+                        "--threads", "0", "--output", str(bqrs), str(q1_ql)],
+                       cwd=str(mirror), capture_output=True, text=True)
+    assert r.returncode == 0, f"Q1 run failed:\n{r.stdout}\n{r.stderr}"
+    r = subprocess.run([CODEQL, "bqrs", "decode", "--format", "csv",
+                        "--output", str(csv_p), str(bqrs)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, f"Q1 decode failed:\n{r.stderr}"
+
+
 def test_e2e_s1_pipeline_on_fixture(tmp_path):
     skip = _need_tools()
     if skip:
@@ -207,18 +238,42 @@ def test_e2e_s1_pipeline_on_fixture(tmp_path):
 
     hunt, db = _build_fixture_workspace(tmp_path)
 
-    # Step 7: validate (full hunt completion: schema + S1 invariants + canaries).
+    # Step 6.5: run Q1 — emits results/q1-sibling.csv (one row per kept sibling
+    # callsite, joined to siblingDiscoveryRecord). This is the I3 provenance
+    # artifact the validator compares against the s1b keep set.
+    _run_q1_emit_q1_sibling_csv(hunt, db)
+
+    # Step 7: validate (full hunt completion: schema + S1 invariants + I3 +
+    # canaries). With q1-sibling.csv present, check_q1_sibling_subset_s1b_keep
+    # is now load-bearing.
     r = _run([sys.executable, "scripts/validate_hunt.py", str(hunt)])
     assert r.returncode == 0, f"validate failed:\n{r.stdout}\n{r.stderr}"
 
-    # Step 8: positive-row assertions on the canonical S1a/S1b CSVs.
-    from sibling_csv import read_canonical
+    # Step 8: positive-row assertions on the canonical S1a/S1b CSVs + I3.
+    from sibling_csv import read_canonical, candidate_key
     a = read_canonical(hunt / "results" / "s1a.csv")
     b = read_canonical(hunt / "results" / "s1b.csv")
     a_names = {row["base_name"] for row in a}
     assert "ReadUint64" in a_names and "ReadInt32" in a_names and "ClearUifirstCache" in a_names
     keep = {row["base_name"] for row in b if row["decision"] == "keep"}
     assert "ReadUint64" in keep and "ReadInt32" in keep and "ClearUifirstCache" in keep
+
+    # I3 directly: q1-sibling.csv {(candidate_key, role)} == s1b keep set.
+    # Fixture keep_count=3 (ReadUint64+ClearUifirstCache+ReadInt32).
+    import csv as _csv
+    q1_pairs = []
+    with (hunt / "results" / "q1-sibling.csv").open() as f:
+        reader = _csv.reader(f)
+        next(reader, None)  # header
+        for row in reader:
+            if len(row) >= 2:
+                q1_pairs.append((row[0], row[1]))
+    keep_pairs = {(candidate_key(r), r.get("candidate_role", ""))
+                  for r in b if r.get("decision") == "keep"}
+    assert len(q1_pairs) == 3, f"expected 3 q1-sibling rows, got {len(q1_pairs)}"
+    assert set(q1_pairs) == keep_pairs, (
+        "I3 mismatch: q1-sibling.csv keep set != s1b keep set\n"
+        f"q1={set(q1_pairs)}\nkeep={keep_pairs}")
 
     # Step 9: VERIFY the committed .expected baselines re-verify via
     # `codeql test run` (NO --learn) against the workspace mirror's generated
@@ -235,7 +290,11 @@ def test_committed_expected_files_have_positive_rows():
     expected = {
         "s1a-inventory-test.expected": {"ReadUint64", "ReadInt32", "ClearUifirstCache"},
         "s1b-classify-test.expected": {"ReadUint64", "ReadInt32", "ClearUifirstCache"},
-        "q1-sibling-test.expected": {"ReadUint64", "ClearUifirstCache"},
+        # q1-sibling-test.ql (Task 23) now SELECTs the q1-sibling.csv provenance
+        # schema (candidate_key/role/shape_id/reason_code/...), not function-name
+        # pairs — so its .expected carries role + reason_code tokens, not API
+        # names. "source"/"sink" + "SOURCE_KEEP" prove the 3 keep rows.
+        "q1-sibling-test.expected": {"source", "sink", "SOURCE_KEEP"},
         "q5f-test.expected": {"ReadRaw"},
     }
     for name, need in expected.items():
