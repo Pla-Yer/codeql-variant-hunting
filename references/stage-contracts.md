@@ -51,6 +51,37 @@ The decision matrix is documented in `references/budget-protocol.md`.
 | Evidence | Candidates found here get `E0` in evidence_chain |
 | Note | grep+CodeQL hybrid is a first-class strategy, not a fallback. Use grep for broad recall; CodeQL for precise verification |
 
+## S1a — Sibling Shape Inventory
+
+| Item | Value |
+|------|-------|
+| Proves | All same-shape source/sink callsites in discovery scope are enumerated (recall) |
+| Methods | AST shape query (`isSiblingShapeCandidate`); NO classification |
+| Artifacts | `queries/s1a-*.ql`, `results/s1a.csv`, stage-S1a.yaml |
+| Evidence | None (discovery, not proof) |
+| Preconditions | P0 path-format probe passed; scope canaries present |
+| On failure | S1b blocked (status=blocked, blocked_by=S1a) |
+
+## S1b-query — Sibling Callsite Classifier
+
+| Item | Value |
+|------|-------|
+| Proves | Every S1a candidate classified keep/drop/unknown with reason |
+| Methods | Three-state receiver + IPC-entry + read-family + sink co-occurrence |
+| Artifacts | `queries/s1b-*.ql`, `results/s1b.csv`, stage-S1b.yaml status=query_complete |
+| Evidence | None |
+| Invariants | C1a = C1b (candidate-set equality); functional classification |
+
+## S1b-materialize — Atomic Model Materialization
+
+| Item | Value |
+|------|-------|
+| Proves | Generated model matches exactly S1b keep callsites |
+| Methods | `scripts/materialize_sibling_model.py` (validate→generate→compile→probe→atomic replace) |
+| Artifacts | `workspace/queries/SiblingModel.qll`, `results/sibling-model-manifest.json`, stage-S1b.yaml status=complete |
+| On compile fail | status=compile_failed; install none() stub; archive prior under diagnostics/ |
+| On invariant/probe fail | status=error; install none() stub |
+
 ## Q0 — Seed Recall
 
 | Item | Value |
