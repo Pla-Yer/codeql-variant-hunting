@@ -81,26 +81,16 @@ predicate isDirectInputParcelReceiver(FunctionCall fc) {
 }
 
 // one-layer ref alias: receiver is a local ref var whose DECLARATION INITIALIZER is `data`
-// (NOT Variable.getAnAssignedValue() — that includes later assignments)
-// BLOCKED — compile error (verbatim), surfaced per P0-5 lesson:
-//   ERROR: could not resolve type VariableDeclaration (SiblingShapes.qll:86,46-65)
-// `VariableDeclaration` is not a resolvable type in codeql/cpp-all 2.26.1.
-// Original intended body preserved (commented) for controller resolution.
-// TODO(controller): determine correct CodeQL CPP type for a local variable's
-//   declaration+initializer (candidate: `Variable.getInitializer()` directly,
-//   since `Variable` may itself carry the initializer in the CPP lib — NOT
-//   verified here). Do NOT silently swap the API; this is flagged BLOCKED.
-/*
+// (NOT Variable.getAnAssignedValue() — that includes later assignments; §8.4)
+// Controller-verified API: LocalVariable.getInitializer().getExpr() (cpp-all 2.26.1,
+// Variable.qll:41,130 + Stmt.qll:2289). Resolves C1 (VariableDeclaration does not exist).
 predicate isOneLayerReferenceAliasOfInputParcel(FunctionCall fc) {
-  exists(Variable dataParam, Variable alias, VariableDeclaration decl |
+  exists(Variable dataParam, Variable alias |
     dataParam = fc.getEnclosingFunction().getParameter(1) and
-    decl.getVariable() = alias and
-    decl.getInitializer().(VariableAccess).getTarget() = dataParam and
+    alias.(LocalVariable).getInitializer().getExpr().(VariableAccess).getTarget() = dataParam and
     fc.getQualifier().(VariableAccess).getTarget() = alias
   )
 }
-*/
-predicate isOneLayerReferenceAliasOfInputParcel(FunctionCall fc) { none() }
 
 // known non-input: receiver is the `reply` param (index 2) or another named Parcel
 predicate isKnownNonInputParcelReceiver(FunctionCall fc) {
