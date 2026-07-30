@@ -44,3 +44,30 @@ def test_stage_status_schema_status_enum_has_query_complete_blocked_invalidated(
     # keep existing incl. compile_failed
     for st in ["compile_failed","complete","degraded","timeout","error","not_applicable"]:
         assert st in statuses
+
+def test_stage_status_schema_has_s1b_specific_optional_fields():
+    # Concern #2: the S1b-specific fields written by
+    # materialize_sibling_model._finalize (materialization_status, reason_code,
+    # reason_detail, manifest, blocked_by) must be defined as OPTIONAL fields so
+    # additionalProperties:false accepts them. method/artifacts stay REQUIRED
+    # (the materializer must emit them) — they are NOT relaxed.
+    s = json.loads(STAGE_STATUS_SCHEMA.read_text())
+    props = s["properties"]
+    for field in ["materialization_status", "reason_code",
+                  "reason_detail", "manifest", "blocked_by"]:
+        assert field in props, f"{field} missing from stage-status schema properties"
+    for req in ["method", "artifacts"]:
+        assert req in s["required"], f"{req} must stay required (not relaxed)"
+    assert s["additionalProperties"] is False
+
+def test_canonical_model_has_s1b_specific_optional_fields():
+    # Concern #2: canonical-model.yaml stage fields must mirror the JSON schema
+    # — the S1b-specific fields are optional, method/artifacts stay required.
+    m = yaml.safe_load(SCHEMA.read_text())
+    fields = m["stage"]["fields"]
+    for field in ["materialization_status", "reason_code",
+                  "reason_detail", "manifest", "blocked_by"]:
+        assert field in fields, f"{field} missing from canonical-model stage fields"
+    for req in ["method", "artifacts"]:
+        assert req in m["stage"]["required"], f"{req} must stay required (not relaxed)"
+    assert m["stage"]["additionalProperties"] is False

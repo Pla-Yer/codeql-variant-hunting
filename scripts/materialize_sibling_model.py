@@ -71,7 +71,7 @@ def materialize(hunt: Path) -> int:
     s1a = yaml.safe_load((hunt/"stage-S1a.yaml").read_text())
     s1b = yaml.safe_load((hunt/"stage-S1b.yaml").read_text())
     if s1a.get("status") != "complete":
-        (hunt/"stage-S1b.yaml").write_text(yaml.dump({"stage":"S1b","status":"blocked","blocked_by":"S1a"}))
+        _finalize(hunt, "blocked", "s1a_incomplete", "S1a not complete", blocked_by="S1a")
         return 1
     if s1b.get("status") != "query_complete":
         return 1
@@ -119,11 +119,20 @@ def materialize(hunt: Path) -> int:
     _finalize(hunt, "complete", "", "", manifest)
     return 0
 
-def _finalize(hunt: Path, status: str, reason_code: str, reason_detail: str, manifest=None) -> None:
-    d = {"stage":"S1b","status":status,"materialization_status":status if status=="complete" else "failed",
-         "reason_code":reason_code,"reason_detail":reason_detail}
-    if manifest: d["manifest"] = manifest
-    (hunt/"stage-S1b.yaml").write_text(yaml.dump(d, sort_keys=False))
+def _finalize(hunt: Path, status: str, reason_code: str, reason_detail: str,
+              manifest=None, blocked_by=None) -> None:
+    artifacts = (["queries/SiblingModel.qll", "results/sibling-model-manifest.json"]
+                 if status == "complete" else [])
+    d = {"stage": "S1b", "status": status,
+         "method": "materialize_sibling_model",
+         "artifacts": artifacts,
+         "materialization_status": status if status == "complete" else "failed",
+         "reason_code": reason_code, "reason_detail": reason_detail}
+    if manifest:
+        d["manifest"] = manifest
+    if blocked_by:
+        d["blocked_by"] = blocked_by
+    (hunt / "stage-S1b.yaml").write_text(yaml.dump(d, sort_keys=False))
 
 if __name__ == "__main__":
     raise SystemExit(materialize(Path(sys.argv[1])))

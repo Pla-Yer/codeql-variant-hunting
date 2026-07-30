@@ -26,6 +26,7 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 VALIDATOR = REPO / "scripts" / "validate_hunt.py"
 PROFILE_SRC = REPO / "patterns" / "ipc-ownership-guard" / "profile.yaml"
+sys.path.insert(0, str(REPO / "scripts"))
 
 BASE_STAGES = ["P0", "R0", "Q0", "Q1", "Q2", "Q3", "Q4a", "Q5", "A6"]
 
@@ -334,3 +335,111 @@ def test_s1b_invalid_status_now_schema_validated(tmp_path):
     assert r.returncode == 1
     assert "schema violation" in r.stdout
     assert "S1b" in r.stdout
+
+
+# ===== Concern #2: a REAL materialized stage-S1b.yaml must pass full validation =====
+#
+# The I-2 fix un-skipped S1-stage schema validation. That exposed a latent
+# producer/schema mismatch: materialize_sibling_model._finalize overwrites
+# stage-S1b.yaml with a shape that omits the schema-REQUIRED method/artifacts and
+# adds materialization_status/reason_code/reason_detail/manifest/blocked_by
+# (forbidden under additionalProperties:false). No test ran the FULL validator
+# on a materialized S1b, so the suite was green but `run_hunt validate` after
+# S1b materialization would fail. These tests close that gap: they drive the
+# REAL materializer to produce a stage-S1b.yaml, then run the FULL validator
+# (schema check + S1 invariants) on it and assert no schema-violation error.
+
+def _make_materializable_hunt(h, rows=None):
+    """Baseline hunt + real profile + S1a(complete)/S1b(query_complete) +
+    matching CSVs, ready for materialize_sibling_model.materialize() to consume
+    and produce a REAL materialized stage-S1b.yaml (overwriting query_complete)."""
+    rows = rows if rows is not None else CANARY_ROWS
+    _make_valid_baseline(h)
+    shutil.copy2(PROFILE_SRC, h / "profile.yaml")
+    _write_stage(h, "S1a", status="complete", method="s1a-inventory")
+    _write_stage(h, "S1b", status="query_complete", method="s1b-classify")
+    (h / "results").mkdir(parents=True, exist_ok=True)
+    _write_csv(h / "results" / "s1a.csv", COMMON, rows)
+    _write_csv(h / "results" / "s1b.csv", S1B_FIELDS, [dict(r) for r in rows])
+
+
+def test_materialized_s1b_complete_passes_full_validation(tmp_path, monkeypatch):
+    """Concern #2 (primary): a REAL materialized stage-S1b.yaml (status=complete,
+    with manifest + model, written by _finalize) must pass the FULL validator
+    (schema check + S1 invariants). Before the fix _finalize omitted
+    method/artifacts and added materialization_status/reason_code/reason_detail/
+    manifest — all rejected by additionalProperties:false."""
+    h = tmp_path / "hunt"; h.mkdir()
+    _make_materializable_hunt(h)
+    import materialize_sibling_model as m
+    monkeypatch.setattr(m, "_compile_check", lambda model: 0)
+    monkeypatch.setattr(m, "_semantic_probe", lambda hunt, keep: (0, keep))
+    rc = m.materialize(h)
+    assert rc == 0, f"materialize failed rc={rc}"
+    s = yaml.safe_load((h / "stage-S1b.yaml").read_text())
+    assert s["status"] == "complete"
+    # producer fix: the materialized S1b carries method + artifacts
+    assert s.get("method") == "materialize_sibling_model"
+    assert isinstance(s.get("artifacts"), list) and s["artifacts"]
+    assert (h / "results" / "sibling-model-manifest.json").exists()
+    # FULL validator (schema check + S1 invariants) on the materialized hunt
+    r = _run(h)
+    assert r.returncode == 0, f"validator failed:\n{r.stdout}\nstderr:\n{r.stderr}"
+    assert "schema violation" not in r.stdout
+
+
+def test_materialized_s1b_compile_failed_passes_schema_validation(tmp_path, monkeypatch):
+    """Concern #2: a materialized stage-S1b.yaml with status=compile_failed must
+    pass schema validation (S1 invariants skip when S1b is not complete)."""
+    h = tmp_path / "hunt"; h.mkdir()
+    _make_materializable_hunt(h)
+    import materialize_sibling_model as m
+    monkeypatch.setattr(m, "_compile_check", lambda model: 1)  # compile fail
+    monkeypatch.setattr(m, "_semantic_probe", lambda hunt, keep: (0, keep))
+    rc = m.materialize(h)
+    assert rc != 0
+    s = yaml.safe_load((h / "stage-S1b.yaml").read_text())
+    assert s["status"] == "compile_failed"
+    assert s.get("method") == "materialize_sibling_model"
+    r = _run(h)
+    assert r.returncode == 0, f"validator failed:\n{r.stdout}"
+    assert "schema violation" not in r.stdout
+
+
+def test_materialized_s1b_error_passes_schema_validation(tmp_path, monkeypatch):
+    """Concern #2: a materialized stage-S1b.yaml with status=error (candidate
+    set mismatch path) must pass schema validation."""
+    h = tmp_path / "hunt"; h.mkdir()
+    _make_materializable_hunt(h)
+    extra = _row(qualified_name="OHOS::X::Extra", role="sink", start_line=99,
+                 decision="drop", reason_code="EXTRA")
+    _write_csv(h / "results" / "s1b.csv", S1B_FIELDS, CANARY_ROWS + [extra])
+    import materialize_sibling_model as m
+    monkeypatch.setattr(m, "_compile_check", lambda model: 0)
+    monkeypatch.setattr(m, "_semantic_probe", lambda hunt, keep: (0, keep))
+    rc = m.materialize(h)
+    assert rc != 0
+    s = yaml.safe_load((h / "stage-S1b.yaml").read_text())
+    assert s["status"] == "error"
+    assert s.get("method") == "materialize_sibling_model"
+    r = _run(h)
+    assert r.returncode == 0, f"validator failed:\n{r.stdout}"
+    assert "schema violation" not in r.stdout
+
+
+def test_materialized_s1b_blocked_passes_schema_validation(tmp_path, monkeypatch):
+    """Concern #2: a materialized stage-S1b.yaml with status=blocked (S1a not
+    complete) must pass schema validation, including the blocked_by field."""
+    h = tmp_path / "hunt"; h.mkdir()
+    _make_materializable_hunt(h)
+    _write_stage(h, "S1a", status="pending", method="s1a-inventory")
+    import materialize_sibling_model as m
+    rc = m.materialize(h)
+    assert rc != 0
+    s = yaml.safe_load((h / "stage-S1b.yaml").read_text())
+    assert s["status"] == "blocked"
+    assert s.get("blocked_by") == "S1a"
+    assert s.get("method") == "materialize_sibling_model"
+    r = _run(h)
+    assert r.returncode == 0, f"validator failed:\n{r.stdout}"
+    assert "schema violation" not in r.stdout

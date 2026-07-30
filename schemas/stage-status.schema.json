@@ -101,6 +101,21 @@
     },
     "detail": {
       "type": "string"
+    },
+    "materialization_status": {
+      "type": "string"
+    },
+    "reason_code": {
+      "type": "string"
+    },
+    "reason_detail": {
+      "type": "string"
+    },
+    "manifest": {
+      "type": ["object", "null"]
+    },
+    "blocked_by": {
+      "type": ["string", "null"]
     }
   },
   "additionalProperties": false
