@@ -256,6 +256,10 @@ def _generate_stage_yaml(
         "fallback_reason": fallback_reason,
         "limitations": limitations or [],
     }
+    # S1b: query success is NOT materialization complete (spec §16.2)
+    if args.stage == "S1b" and not (timed_out or fallback_reason):
+        stage_data["status"] = "query_complete"
+        stage_data["materialization_status"] = "pending"
     path = hunt_dir / f"stage-{args.stage}.yaml"
     with open(path, "w") as f:
         yaml.dump(stage_data, f, default_flow_style=False, sort_keys=False)
