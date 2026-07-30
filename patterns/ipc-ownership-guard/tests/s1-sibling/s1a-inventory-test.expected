@@ -1,0 +1,4 @@
+| ClearUifirstCache | sink | uint64_key_no_calling_pid |
+| ReadInt32 | source | writable_first_lvalue_ref |
+| ReadUint64 | source | writable_first_lvalue_ref |
+| WriteInt32 | source | writable_first_lvalue_ref |

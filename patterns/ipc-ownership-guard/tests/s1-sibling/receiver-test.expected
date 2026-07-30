@@ -1,0 +1,5 @@
+| ReadInt32 | input | RECEIVER_ONE_REF_ALIAS_INPUT | a |
+| ReadInt32 | known_non_input | RECEIVER_KNOWN_NON_INPUT | reply |
+| ReadRaw | input | RECEIVER_DIRECT_INPUT | data |
+| ReadUint64 | input | RECEIVER_DIRECT_INPUT | data |
+| WriteInt32 | input | RECEIVER_DIRECT_INPUT | data |

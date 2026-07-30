@@ -1,0 +1,5 @@
+| ClearUifirstCache | sink | keep | SINK_COOCCURRENCE_CANDIDATE |
+| ReadInt32 | source | drop | SOURCE_RECEIVER_KNOWN_NON_INPUT |
+| ReadInt32 | source | keep | SOURCE_KEEP |
+| ReadUint64 | source | keep | SOURCE_KEEP |
+| WriteInt32 | source | drop | SOURCE_TARGET_NOT_READ_FAMILY |
