@@ -16,6 +16,8 @@
       "enum": [
         "P0",
         "R0",
+        "S1a",
+        "S1b",
         "Q0",
         "Q1",
         "Q2",
@@ -30,13 +32,17 @@
     "status": {
       "type": "string",
       "enum": [
+        "pending",
+        "running",
+        "query_complete",
         "complete",
         "degraded",
-        "blocked",
-        "not_applicable",
         "timeout",
+        "blocked",
+        "compile_failed",
         "error",
-        "compile_failed"
+        "not_applicable",
+        "invalidated"
       ]
     },
     "method": {

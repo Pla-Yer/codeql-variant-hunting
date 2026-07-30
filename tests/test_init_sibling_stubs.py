@@ -45,3 +45,20 @@ def test_init_does_not_generate_sibling_scope_without_block(tmp_path):
     # raw-byte-dereference has no sibling_discovery -> no SiblingScope.qll
     out = _init(tmp_path, pattern="raw-byte-dereference")
     assert not (out / "queries" / "SiblingScope.qll").exists()
+
+
+def test_init_copies_profile_yaml_and_validator_detects_sibling_enabled(tmp_path):
+    """I-1: init must copy patterns/<pattern>/profile.yaml into the hunt
+    workspace so validate_hunt._profile_sibling_enabled fires on real hunts
+    (Task 16 left S1 invariants dormant because profile.yaml was absent)."""
+    out = _init(tmp_path)  # ipc-ownership-guard
+    profile = out / "profile.yaml"
+    assert profile.exists(), "profile.yaml not copied into hunt workspace by init"
+    sys.path.insert(0, str(SKILL / "scripts"))
+    try:
+        from validate_hunt import _profile_sibling_enabled
+        assert _profile_sibling_enabled(out) is True, (
+            "validator did not detect sibling_discovery.enabled=true on init'd hunt"
+        )
+    finally:
+        sys.path.pop(0)

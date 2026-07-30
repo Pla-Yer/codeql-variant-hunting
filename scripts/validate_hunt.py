@@ -48,10 +48,10 @@ SCHEMA_DIR = SKILL_DIR / "schemas"
 REQUIRED_STAGES = ["P0", "R0", "Q0", "Q1", "Q2", "Q3", "Q4a", "Q5", "A6"]
 OPTIONAL_STAGES = ["Q4b", "V7"]
 
-# Sibling-discovery stages. The base stage-status schema's "stage" enum does
-# not include these (and its "status" enum lacks "query_complete"), so they
-# are EXCLUDED from schema validation and governed instead by
-# check_s1_invariants below (profile-aware, stricter, and CSV/manifest-backed).
+# Sibling-discovery stages. stage-status.schema.json now lists S1a/S1b in the
+# stage enum and query_complete/blocked/invalidated in the status enum, so
+# they are schema-validated like every other stage. check_s1_invariants
+# below adds the profile-aware CSV/manifest/canary layer on top.
 S1_STAGES = ["S1a", "S1b"]
 S1_VALID_DECISIONS = {"keep", "drop", "unknown"}
 
@@ -424,8 +424,8 @@ def _profile_sibling_enabled(hunt_dir: Path) -> bool:
 
     Returns False if profile.yaml is absent (conservative: a hunt that does not
     use sibling discovery must not be failed for missing S1a/S1b). init_hunt.py
-    does not currently copy profile.yaml into the workspace, so a future task
-    must add that copy (or a fallback) for these checks to fire on real hunts.
+    copies patterns/<pattern>/profile.yaml into the workspace at init time, so
+    this fires on real init'd hunts whose profile has sibling_discovery.enabled.
     """
     p = hunt_dir / "profile.yaml"
     if not p.exists():
@@ -643,11 +643,9 @@ def main():
     if not stages:
         errors.append("No stage-*.yaml files found in hunt directory")
 
-    # Validate stages (skip S1a/S1b — they're outside the base schema enum and
-    # are governed by check_s1_invariants instead).
+    # Validate stages (S1a/S1b are in the schema enum and validated like
+    # every other stage; check_s1_invariants adds the CSV/manifest/canary layer).
     for stage_name, stage_data in stages.items():
-        if stage_name in S1_STAGES:
-            continue
         validate_schema(stage_data, stage_schema, f"stage-{stage_name}", errors, warnings)
 
     # Load candidates

@@ -176,7 +176,11 @@ def test_s1_skipped_when_s1b_blocked(tmp_path):
     _write_profile(h, enabled=True)
     _write_stage(h, "S1a", status="degraded", method="s1a-inventory",
                  fallback_reason="timeout", limitations=["db too large"])
-    _write_stage(h, "S1b", status="blocked", method="s1b-classify", blocked_by="S1a")
+    # blocked_by recorded in schema-valid `notes` (the field is not in
+    # stage-status.schema.json, so it cannot live as a top-level key now that
+    # S1b is schema-validated like every other stage).
+    _write_stage(h, "S1b", status="blocked", method="s1b-classify",
+                 notes=["blocked_by: S1a"])
     r = _run(h)
     assert r.returncode == 0, r.stdout
 
@@ -312,3 +316,21 @@ def test_s1_canaries_fixture_only_skipped(tmp_path):
     _make_valid_s1(h)  # all three enforced canaries pass; reply-negative skipped
     r = _run(h)
     assert r.returncode == 0, r.stdout
+
+
+# ===== I-2: S1 stages are schema-validated like every other stage =====
+
+def test_s1b_invalid_status_now_schema_validated(tmp_path):
+    """I-2: removing the S1-stage schema-skip means an S1b stage carrying an
+    invalid status is now caught by schema validation (S1a/S1b are in the
+    stage enum; status enum has query_complete/blocked/invalidated). Before
+    the fix the skip hid this; now S1 stages validate like every other stage."""
+    h = tmp_path / "hunt"; h.mkdir()
+    _make_valid_baseline(h)
+    _write_profile(h, enabled=True)
+    _write_stage(h, "S1a", method="s1a-inventory")  # status=complete (valid)
+    _write_stage(h, "S1b", status="totally_bogus", method="s1b-classify")  # invalid
+    r = _run(h)
+    assert r.returncode == 1
+    assert "schema violation" in r.stdout
+    assert "S1b" in r.stdout

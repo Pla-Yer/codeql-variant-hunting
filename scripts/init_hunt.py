@@ -208,6 +208,10 @@ def main() -> int:
             sys.path.insert(0, str(skill_dir / "scripts"))
             from generate_sibling_scope import generate_sibling_scope
             generate_sibling_scope(sd, queries_dir / "SiblingScope.qll")
+        # Copy profile.yaml into the hunt workspace so validate_hunt's
+        # _profile_sibling_enabled / _load_canaries can read it on real hunts
+        # (otherwise the S1 invariants stay dormant after init).
+        shutil.copy2(profile_yaml, output / "profile.yaml")
 
     # Copy codeql-pack.lock.yml so the workspace qlpack resolves codeql/cpp-all
     # without needing a separate `codeql resolve packs` step (queries run from
