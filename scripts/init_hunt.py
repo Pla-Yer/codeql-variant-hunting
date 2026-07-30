@@ -17,6 +17,7 @@ import csv
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -179,6 +180,34 @@ def main() -> int:
     qlpack_src = pattern_dir / "qlpack.yml"
     if qlpack_src.exists():
         shutil.copy2(qlpack_src, queries_dir / "qlpack.yml")
+
+    # --- Sibling discovery: stub + identity + scope ---
+    # SiblingIdentity.qll (L0 generic) — always copied.
+    identity_src = skill_dir / "references" / "sibling-discovery" / "SiblingIdentity.qll"
+    if identity_src.exists():
+        shutil.copy2(identity_src, queries_dir / "SiblingIdentity.qll")
+
+    # SiblingModel.qll stub: profile-shipped if present, else synthesized.
+    model_src = pattern_dir / "SiblingModel.qll"
+    if model_src.exists():
+        shutil.copy2(model_src, queries_dir / "SiblingModel.qll")
+    else:
+        (queries_dir / "SiblingModel.qll").write_text(
+            "import cpp\n"
+            "predicate isSiblingSourceCall(FunctionCall fc) { none() }\n"
+            "predicate isSiblingSinkCall(FunctionCall fc) { none() }\n"
+            "predicate siblingDiscoveryRecord(FunctionCall fc, string a, string b, string c, string d) { none() }\n",
+            encoding="utf-8")
+
+    # SiblingScope.qll: generated from profile sibling_discovery.scope if enabled.
+    profile_yaml = pattern_dir / "profile.yaml"
+    if profile_yaml.exists():
+        prof = yaml.safe_load(profile_yaml.read_text())
+        sd = (prof or {}).get("sibling_discovery")
+        if sd and sd.get("enabled"):
+            sys.path.insert(0, str(skill_dir / "scripts"))
+            from generate_sibling_scope import generate_sibling_scope
+            generate_sibling_scope(sd, queries_dir / "SiblingScope.qll")
 
     # Copy codeql-pack.lock.yml so the workspace qlpack resolves codeql/cpp-all
     # without needing a separate `codeql resolve packs` step (queries run from
