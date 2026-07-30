@@ -15,17 +15,20 @@ NONE_STUB = ("import cpp\nimport SiblingIdentity\n"
              "predicate isSiblingSinkCall(FunctionCall fc) { none() }\n")
 
 def _archive_prior(hunt: Path) -> None:
-    q = hunt / "queries" / "SiblingModel.qll"
-    if not q.exists():
-        return
+    # Best-effort forensics: diagnostics must NEVER block the none() stub from
+    # being installed (spec 12.4: diagnostics != active). Any IO failure here
+    # (permissions, disk full) is swallowed so _write_none always proceeds.
     try:
+        q = hunt / "queries" / "SiblingModel.qll"
+        if not q.exists():
+            return
         if q.read_text(encoding="utf-8") == NONE_STUB:
             return
+        d = hunt / "diagnostics" / "previous-sibling-model"
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(q, d / f"SiblingModel.{datetime.now().strftime('%Y%m%dT%H%M%S%f')}.qll")
     except Exception:
-        return
-    d = hunt / "diagnostics" / "previous-sibling-model"
-    d.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(q, d / f"SiblingModel.{datetime.now().strftime('%Y%m%dT%H%M%S%f')}.qll")
+        pass
 
 def _write_none(hunt: Path) -> None:
     _archive_prior(hunt)

@@ -91,6 +91,34 @@ def test_failure_archives_prior_model(tmp_path, monkeypatch):
     # active model is the none() stub (safety preserved)
     assert (h/"queries"/"SiblingModel.qll").read_text() == NONE_STUB
 
+def test_archive_failure_still_installs_none_stub(tmp_path, monkeypatch):
+    """F-1 regression: a forensics IO failure (permissions, disk full) inside
+    _archive_prior must NEVER block the safety-critical none() stub from being
+    installed (spec 12.4: diagnostics != active). _archive_prior is best-effort;
+    if copy2 raises, the prior/broken model must NOT stay active."""
+    h = tmp_path / "hunt"; (h/"results").mkdir(parents=True)
+    (h/"queries").mkdir(parents=True)
+    prior = ("import cpp\nimport SiblingIdentity\n"
+             "predicate isSiblingSourceCall(FunctionCall fc) { someClause(fc) }\n")
+    (h/"queries"/"SiblingModel.qll").write_text(prior)
+    (h/"stage-S1a.yaml").write_text(yaml.dump({"stage":"S1a","status":"complete"}))
+    (h/"stage-S1b.yaml").write_text(yaml.dump({"stage":"S1b","status":"query_complete"}))
+    _write_csv(h/"results"/"s1a.csv", COMMON, [ROW])
+    # s1b has a DIFFERENT candidate (extra row) -> set mismatch -> failure path
+    extra = dict(ROW, start_line="99")
+    _write_csv(h/"results"/"s1b.csv", S1B_FIELDS, [ROW, extra])
+    import materialize_sibling_model as m
+    monkeypatch.setattr(m, "_compile_check", lambda model: 0)
+    monkeypatch.setattr(m, "_semantic_probe", lambda hunt, keep: (0, set()))
+    def _boom(*a, **kw):
+        raise OSError("disk full")
+    monkeypatch.setattr(m.shutil, "copy2", _boom)
+    # (b) no exception may propagate out of materialize
+    rc = m.materialize(h)
+    assert rc != 0
+    # (a) active model is the none() stub, NOT the prior/broken model
+    assert (h/"queries"/"SiblingModel.qll").read_text() == NONE_STUB
+
 def test_real_compile_path_end_to_end(tmp_path):
     """Real (non-monkeypatched) codeql compile: proves the materializer's
     compile path genuinely works end-to-end. Generates a real SiblingModel.qll
