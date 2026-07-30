@@ -20,6 +20,7 @@ Exit code: 0 if valid, 1 if not.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -41,8 +42,18 @@ except ImportError:
 SKILL_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = SKILL_DIR / "schemas"
 
+# Base required stages. S1a/S1b are conditionally required (only when the
+# hunt's profile.yaml has sibling_discovery.enabled=true) — see
+# _profile_sibling_enabled + the S1a/S1b check in main().
 REQUIRED_STAGES = ["P0", "R0", "Q0", "Q1", "Q2", "Q3", "Q4a", "Q5", "A6"]
 OPTIONAL_STAGES = ["Q4b", "V7"]
+
+# Sibling-discovery stages. The base stage-status schema's "stage" enum does
+# not include these (and its "status" enum lacks "query_complete"), so they
+# are EXCLUDED from schema validation and governed instead by
+# check_s1_invariants below (profile-aware, stricter, and CSV/manifest-backed).
+S1_STAGES = ["S1a", "S1b"]
+S1_VALID_DECISIONS = {"keep", "drop", "unknown"}
 
 EVIDENCE_ORDER = ["E0", "E1", "E2", "E3", "E4a", "E4b", "E5"]
 # E4b requires E2 and E3; E5 requires E4b
@@ -406,6 +417,207 @@ def check_path_queries(stages: dict, hunt_dir: Path, errors: list, warnings: lis
                 warnings.append(f"stage-{stage_name}: path-problem query {artifact} imports PathGraph (OK)")
 
 
+# ========== S1 sibling-discovery invariants (profile-aware) ==========
+
+def _profile_sibling_enabled(hunt_dir: Path) -> bool:
+    """Read profile.yaml from the hunt dir; return sibling_discovery.enabled.
+
+    Returns False if profile.yaml is absent (conservative: a hunt that does not
+    use sibling discovery must not be failed for missing S1a/S1b). init_hunt.py
+    does not currently copy profile.yaml into the workspace, so a future task
+    must add that copy (or a fallback) for these checks to fire on real hunts.
+    """
+    p = hunt_dir / "profile.yaml"
+    if not p.exists():
+        return False
+    try:
+        d = yaml.safe_load(p.read_text()) or {}
+    except Exception:
+        return False
+    return bool((d.get("sibling_discovery") or {}).get("enabled"))
+
+
+def _load_canaries(hunt_dir: Path) -> list[dict]:
+    """Return sibling_discovery.known_canaries from the hunt's profile.yaml."""
+    p = hunt_dir / "profile.yaml"
+    if not p.exists():
+        return []
+    try:
+        d = yaml.safe_load(p.read_text()) or {}
+    except Exception:
+        return []
+    sd = d.get("sibling_discovery") or {}
+    return list(sd.get("known_canaries") or [])
+
+
+def _codeql_matches(pattern: str, value: str) -> bool:
+    """codeql_matches wildcard match: '%' matches any (possibly empty) sequence."""
+    import re
+    regex = "^" + ".*".join(re.escape(part) for part in pattern.split("%")) + "$"
+    return re.match(regex, value) is not None
+
+
+def _canary_match(selector: dict, row: dict) -> bool:
+    """True if a CSV row satisfies a canary selector (emitted-artifact columns)."""
+    if selector.get("role") and row.get("candidate_role") != selector["role"]:
+        return False
+    if selector.get("api_qualified_name") and row.get("qualified_name") != selector["api_qualified_name"]:
+        return False
+    if selector.get("shape_id") and row.get("shape_id") != selector["shape_id"]:
+        return False
+    if "start_line" in selector:
+        try:
+            if int(row.get("start_line", 0)) != int(selector["start_line"]):
+                return False
+        except (ValueError, TypeError):
+            return False
+    if "relative_file_pattern" in selector:
+        if not _codeql_matches(selector["relative_file_pattern"], row.get("relative_file", "")):
+            return False
+    return True
+
+
+def check_s1_candidate_sets_equal(s1a_rows: list, s1b_rows: list,
+                                  errors: list, warnings: list) -> None:
+    """I1: the S1a and S1b candidate sets must be identical (by candidate_key)."""
+    ak = sorted(_candidate_key(r) for r in s1a_rows)
+    bk = sorted(_candidate_key(r) for r in s1b_rows)
+    if ak != bk:
+        errors.append("check_s1_candidate_sets_equal: S1a != S1b candidate sets (I1)")
+
+
+def check_s1_candidate_keys_unique(rows: list, errors: list, warnings: list) -> None:
+    """I2: candidate keys within S1b must be unique (no callsite-identity collision)."""
+    keys = [_candidate_key(r) for r in rows]
+    if len(keys) != len(set(keys)):
+        errors.append(
+            "check_s1_candidate_keys_unique: CALLSITE_IDENTITY_COLLISION_UNSUPPORTED (I2)"
+        )
+
+
+def check_s1b_decision_functional(rows: list, errors: list, warnings: list) -> None:
+    """Every S1b row must carry a valid decision and a non-empty reason_code."""
+    for r in rows:
+        if (r.get("decision") not in S1_VALID_DECISIONS
+                or not r.get("reason_code")):
+            errors.append(
+                f"check_s1b_decision_functional: invalid row "
+                f"relative_file={r.get('relative_file', '?')} "
+                f"start_line={r.get('start_line', '?')} "
+                f"decision={r.get('decision', '?')!r}"
+            )
+
+
+def check_materialized_model(hunt_dir: Path, errors: list, warnings: list) -> None:
+    """Active SiblingModel.qll sha256 must equal the manifest's model_hash.
+
+    Only enforced when S1b is complete (the manifest is written by the S1b
+    materializer on success)."""
+    man = hunt_dir / "results" / "sibling-model-manifest.json"
+    if not man.exists():
+        errors.append("check_materialized_model: results/sibling-model-manifest.json missing")
+        return
+    try:
+        m = json.loads(man.read_text())
+    except Exception as e:
+        errors.append(f"check_materialized_model: manifest unreadable: {e}")
+        return
+    model_qll = hunt_dir / "queries" / "SiblingModel.qll"
+    if not model_qll.exists():
+        errors.append("check_materialized_model: active queries/SiblingModel.qll missing")
+        return
+    actual = hashlib.sha256(model_qll.read_bytes()).hexdigest()
+    if actual != m.get("model_hash"):
+        errors.append("check_materialized_model: active model hash != manifest model_hash")
+
+
+def check_s1_canaries(canaries: list, s1a_rows: list, s1b_rows: list,
+                      errors: list, warnings: list) -> None:
+    """Non-fixture canaries must hit the S1a/S1b CSVs with the expected outcome.
+
+    fixture_only canaries are validated against test fixtures, not the real DB
+    run, so they are skipped here."""
+    for c in canaries:
+        if c.get("fixture_only"):
+            continue
+        sel = c.get("selector") or {}
+        exp = c.get("expected") or {}
+        cid = c.get("id", "?")
+        if exp.get("s1a") == "hit":
+            if not any(_canary_match(sel, r) for r in s1a_rows):
+                errors.append(
+                    f"check_s1_canaries: {cid} expected s1a=hit but no matching S1a row"
+                )
+        s1b_decision = exp.get("s1b_decision")
+        if s1b_decision:
+            matches = [r for r in s1b_rows if _canary_match(sel, r)]
+            if not matches:
+                errors.append(
+                    f"check_s1_canaries: {cid} expected s1b_decision={s1b_decision} "
+                    "but no matching S1b row"
+                )
+                continue
+            for r in matches:
+                if r.get("decision") != s1b_decision:
+                    errors.append(
+                        f"check_s1_canaries: {cid} expected s1b_decision={s1b_decision} "
+                        f"but got {r.get('decision', '?')!r}"
+                    )
+                if exp.get("reason_code") and r.get("reason_code") != exp["reason_code"]:
+                    errors.append(
+                        f"check_s1_canaries: {cid} expected reason_code={exp['reason_code']} "
+                        f"but got {r.get('reason_code', '?')!r}"
+                    )
+
+
+def check_s1_invariants(stages: dict, hunt_dir: Path, candidates: list,
+                        sd_enabled: bool, errors: list, warnings: list) -> None:
+    """Dispatch the S1 invariants. Only enforced when sibling_discovery is
+    enabled AND both S1a and S1b are complete. Degraded/blocked S1 stages
+    skip the CSV/manifest/canary checks (the CSVs may be absent)."""
+    if not sd_enabled:
+        return
+    s1a = stages.get("S1a")
+    s1b = stages.get("S1b")
+    both_complete = (s1a and s1b
+                     and s1a.get("status") == "complete"
+                     and s1b.get("status") == "complete")
+    if not both_complete:
+        warnings.append(
+            "S1 invariants: skipped (S1a/S1b not both complete — CSVs may be absent)"
+        )
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from sibling_csv import read_canonical  # noqa: F401 (used via _candidate_key)
+    except Exception as e:
+        errors.append(f"S1 invariants: cannot import sibling_csv: {e}")
+        return
+    try:
+        a = read_canonical(hunt_dir / "results" / "s1a.csv")
+        b = read_canonical(hunt_dir / "results" / "s1b.csv")
+    except Exception as e:
+        errors.append(f"S1 invariants: cannot read S1 CSVs: {e}")
+        return
+    check_s1_candidate_sets_equal(a, b, errors, warnings)
+    check_s1_candidate_keys_unique(b, errors, warnings)
+    check_s1b_decision_functional(b, errors, warnings)
+    check_materialized_model(hunt_dir, errors, warnings)
+    check_s1_canaries(_load_canaries(hunt_dir), a, b, errors, warnings)
+    # TODO(Task 23): check_q1_sibling_subset_s1b_keep (I3) — verify
+    # q1-sibling.csv candidate set == S1b keep set. Requires q1-sibling.csv
+    # emitted by Q1 integration (Task 17), not yet built.
+
+
+def _candidate_key(row: dict) -> str:
+    """Thin wrapper so the S1 checks above don't reach into sibling_csv internals
+    at module load time (keeps the import local to check_s1_invariants)."""
+    from sibling_csv import candidate_key
+    return candidate_key(row)
+
+
+# ========== main ==========
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: validate_hunt.py <hunt_dir> [--schema-dir <dir>]", file=sys.stderr)
@@ -431,8 +643,11 @@ def main():
     if not stages:
         errors.append("No stage-*.yaml files found in hunt directory")
 
-    # Validate stages
+    # Validate stages (skip S1a/S1b — they're outside the base schema enum and
+    # are governed by check_s1_invariants instead).
     for stage_name, stage_data in stages.items():
+        if stage_name in S1_STAGES:
+            continue
         validate_schema(stage_data, stage_schema, f"stage-{stage_name}", errors, warnings)
 
     # Load candidates
@@ -457,6 +672,17 @@ def main():
     check_path_queries(stages, hunt_dir, errors, warnings)
     check_disposition(candidates, errors, warnings)
     check_confidence_taxonomy(candidates, model, errors, warnings)
+
+    # Profile-aware S1a/S1b requirement + S1 invariants.
+    sd_enabled = _profile_sibling_enabled(hunt_dir)
+    if sd_enabled:
+        for s in S1_STAGES:
+            if s not in stages:
+                # S1b may legitimately be status=blocked when S1a degraded; a
+                # blocked S1b still has a stage file, so 'not in stages' means
+                # truly missing.
+                errors.append(f"Missing stage file: stage-{s}.yaml")
+    check_s1_invariants(stages, hunt_dir, candidates, sd_enabled, errors, warnings)
 
     # Output report
     report = {
