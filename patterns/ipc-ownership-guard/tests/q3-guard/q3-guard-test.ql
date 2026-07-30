@@ -7,8 +7,8 @@
  *
  * NOTE: This test uses simplified AST variable matching, not the full
  * IRGuards + dominance approach. It tests the case-scope + variable-binding
- * logic. The full Q3 template (q3-ownership-guard.ql) uses ownership_guard.qll
- * which includes sameSemanticValue (via localTaint) and oh_ipc_case_scope.
+ * logic. The full Q3 template (q3-guard.ql) uses ownership_guard.qll
+ * which includes sameSemanticValue (via localTaint) and case_scope_diag.
  * A future IRGuards-based test should verify blocking/non-blocking dominance.
  */
 import cpp

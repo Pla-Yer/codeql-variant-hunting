@@ -9,8 +9,7 @@
  * AST sameCaseBlock or line-proximity.
  *
  * FIX (v1.6.1): Scoped to candidate functions (those containing
- * ReadUint64) instead of full-DB. See docs/probe-failure-analysis.md
- * §2.2 and §4.
+ * ReadUint64) instead of full-DB.
  *
  * @kind table
  * @id probe/irguards-dominance

@@ -8,7 +8,7 @@ import semmle.code.cpp.dataflow.new.DataFlow
  */
 predicate isSeedCast(ReinterpretCast cast) {
   cast.getLocation().getFile().getRelativePath() = "__SEED_FILE__" and
-  cast.getLocation().getStartLine() in [-1]
+  cast.getLocation().getStartLine() in [0]
 }
 
 /** A raw-byte read whose RETURN VALUE is the source for this query family.

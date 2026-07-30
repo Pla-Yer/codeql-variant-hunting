@@ -1,6 +1,6 @@
-/** Module 1A rosen witness: effectiveGuard on positive control (skill's guard_model.qll).
+/** Witness probe: effectiveGuard on positive control (skill's guard_model.qll).
  *  Positive: src ReadUint64@2125, sink HasTypeface@2132, guard@2131 (client_to_service).
- *  Expect count=1 (guard proven) — mirrors biopsy E6-3 but from the SKILL's guard_model.qll. */
+ *  Expect count=1 (guard proven). */
 import cpp
 import VariantModel
 import guard_model

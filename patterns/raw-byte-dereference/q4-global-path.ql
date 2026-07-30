@@ -11,7 +11,7 @@
  *
  * Only attempt after Q2 localFlow/localTaint succeeds on scoped candidates.
  * On large DBs, scope isSource/isSink to specific files.
- * [src: VariantModel.qll isRawReadOutput/isDereferencedReinterpretCast; recipe §5]
+ * See VariantModel.qll: isRawReadOutput / isDereferencedReinterpretCast.
  *
  * @name q4-global-path
  * @description Global path from raw-byte read to dereferenced reinterpret_cast

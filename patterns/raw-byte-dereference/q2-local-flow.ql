@@ -20,7 +20,7 @@
  * Source node = asExpr() (the call's RETURN VALUE), NOT asDefiningArgument
  * (which is for reference-output APIs like ReadUint64(uint64_t&)). Confusing
  * the two yields zero results on return-value sources.
- * [src: VariantModel.qll isRawReadOutput; recipe §5 raw-byte=asExpr]
+ * See VariantModel.qll: isRawReadOutput.
  *
  * @name q2-local-value-flow
  * @description Local value flow: raw-byte read return value to dereferenced reinterpret_cast

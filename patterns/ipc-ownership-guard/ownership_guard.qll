@@ -15,7 +15,7 @@
 import cpp
 import semmle.code.cpp.dataflow.new.DataFlow
 import semmle.code.cpp.dataflow.new.TaintTracking
-import oh_ipc_case_scope
+import case_scope_diag
 
 /** A call to ExtractPid — extracts the PID from a composite key. */
 predicate isExtractPidCall(FunctionCall fc) {

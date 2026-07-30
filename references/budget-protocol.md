@@ -6,6 +6,7 @@
 2. Data-flow queries must pass on test DB before real DB.
 3. Same query timed out → do NOT retry unchanged.
 4. Degraded stages must be explicitly labeled with fallback_reason and limitations.
+5. **Same-DB `codeql query run` must be SEQUENTIAL, never parallel.** CodeQL's IMB disk cache allows only one evaluator per DB at a time; a second concurrent run fails with `cache directory is already locked by another running process`. If a prior run was killed and left a stale lock, clear it first: `rm -f <db>/db-cpp/default/cache/.lock`. `probe_capabilities.py` and `run_query_with_budget.py` clear this lock before each run; ad-hoc `codeql query run` calls must clear it manually.
 
 ## Execution ladder
 
@@ -37,7 +38,7 @@
 > node per the API's output semantics FIRST (see cpp-query-playbook.md "Source node
 > selection"): `asDefiningArgument` for reference-output calls (`ReadUint64(uint64_t&)`),
 > `exprNode(fc)`/`asExpr()` for return-value calls. A wrong source node joins a different value
-> even when the count looks right. [src: recipe §4, §12.4]
+> even when the count looks right.
 
 **For value-preserving assignments** (var = source; sink(var)):
 1. `DataFlow::localFlow(src, sink)` — value-preserving, faster, preferred.
@@ -47,15 +48,14 @@
    post-call OUTPUT value the call wrote (the attacker-controlled value). Do NOT use
    `asExpr()`/`exprNode(fc)` — that tracks the pre-call INPUT (stale) value.
 2. On direct transmission, **both `localFlow` and `localTaint` hit** once the source node is
-   `asDefiningArgument` (biopsy `E5a-localflow`/`E5a-localtaint`, both count=1, 28s). The earlier
+   `asDefiningArgument` (both complete in ~30s on a small DB). The earlier
    "localFlow does NOT handle reference parameter writes" observation was a source-NODE symptom
-   (wrong node), not a flow-algorithm limitation. [src: recipe §5]
+   (wrong node), not a flow-algorithm limitation.
 3. If localTaint/localFlow times out: fall back to variable-access tracing.
 
-This distinction was clarified during biopsy: `E4-rosen-asexpr` (asExpr) and `E1-rosen-def`
-(asDefiningArgument) both return count=1 for the same pair — count cannot distinguish them; the
-distinction is semantic (only asDefiningArgument tracks the attacker's written output).
-[src: recipe §4]
+The distinction: `asExpr` and `asDefiningArgument` both return count=1 for the same pair — count
+cannot distinguish them; the distinction is semantic (only asDefiningArgument tracks the attacker's
+written output).
 
 ## Compile-check (mandatory before DB execution)
 
@@ -71,7 +71,7 @@ This is fast (seconds) and catches API errors without touching the DB. All smoke
 2. Scope Q2 to specific files: `getEnclosingFunction().getLocation().getFile().getBaseName() in ["file1.cpp", "file2.cpp"]`
 3. **Pick the source node per-pattern FIRST** (asDefiningArgument vs asExpr — see
    "Q2 flow method selection" above): both localFlow and localTaint hit on direct
-   transmission once the source node is correct. [src: recipe §4, §5]
+   transmission once the source node is correct.
    - Value-preserving assignments → `DataFlow::localFlow` (faster)
    - Reference-parameter writes → `asDefiningArgument` source node + `localTaint` (broader)
 4. If `localTaint` times out (>10 min): fall back to variable-access tracing. Document as degraded Q2.
@@ -102,14 +102,14 @@ The profiling query (`references/capability-probes/profile_relation_scale.ql`) c
 ### Decision matrix
 
 > **Giant switch functions override the matrix.** A 2000–3300-line `OnRemoteRequest` with
-> hundreds of cases can have pair≤20 and STILL time out at 30min per pair on a 110M build DB
-> (stress-test T3b). For giant switch functions, use per-pair regardless of pair count. The
-> matrix below assumes normal-sized functions. [src: recipe §3, stress-test §5]
+> hundreds of cases can have pair≤20 and STILL time out at 30min per pair on a 110M build DB.
+> For giant switch functions, use per-pair regardless of pair count. The
+> matrix below assumes normal-sized functions.
 
 | pair_upper_bound | Recommended Q2 method | Rationale |
 |-----------------|----------------------|-----------|
 | ≤ 20 (normal fn) | Full-function `localTaint` | Small enough for single-pass evaluation |
-| ≤ 20 (giant switch fn) | Per-pair `localTaint` | CFG dominance explodes on huge switch; pair count is not the driver [src: stress-test T3b] |
+| ≤ 20 (giant switch fn) | Per-pair `localTaint` | CFG dominance explodes on huge switch; pair count is not the driver |
 | 21–100 | Per-pair `localTaint` | Fix one source + one sink per evaluation to avoid Cartesian explosion |
 | > 100 | `variable_access` (skip localTaint) | Too expensive; use degraded fallback directly |
 | Any timeout | Partial flow to locate break | Use `DataFlow::PartialFlowGraph` to find where propagation stops |
@@ -117,10 +117,9 @@ The profiling query (`references/capability-probes/profile_relation_scale.ql`) c
 ### Per-pair localTaint strategy — scale-dependent, not a fallback
 
 Per-pair is a SCALE strategy, not merely a fallback for high pair counts. On a small
-(none-mode) DB per-pair (29s) ≈ full-function (32s) — use either (biopsy `E1-rosen-def` vs
-`E3-rosen-fullfunc`). On giant switch functions per-pair is REQUIRED even with few pairs.
-Pin by semantic proximity (DB-independent), not absolute line numbers (which drift between
-DBs: rosen vs build drift +21/+1). [src: recipe §3, §11, §12.3]
+(none-mode) DB per-pair ≈ full-function in runtime — use either. On giant switch functions
+per-pair is REQUIRED even with few pairs. Pin by semantic proximity (DB-independent), not
+absolute line numbers (which drift between DBs of different extraction modes).
 
 When `21 < pair ≤ 100` (or any giant switch function), scope each localTaint evaluation to a
 single source-sink pair:
@@ -193,6 +192,6 @@ limitations: []           # or ["misses field access", ...]
 
 **On timeout, `result_count` is `unknown`, not 0.** A timeout means evaluation did not complete;
 recording 0 conflates "no results" with "did not finish" and hides the true state. Use
-`status: timeout` + `result_count: unknown`. [src: recipe §1 (E0-build result_count=unknown)]
+`status: timeout` + `result_count: unknown`.
 
 Agent only needs to fill `status`, `fallback_reason`, and `limitations`. Method/scope/runtime/timeout/result_count/artifacts are auto-captured.

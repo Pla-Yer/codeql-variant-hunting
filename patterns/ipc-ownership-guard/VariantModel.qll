@@ -17,7 +17,6 @@ import semmle.code.cpp.dataflow.new.DataFlow
 // value (post-call) is the attacker-controlled uint64 we need to track.
 // Use asDefiningArgument() — NOT asExpr() — because the source is the
 // value written BY the call, not the value passed TO the call.
-// See: docs/probe-failure-analysis.md §3
 
 /** A DataFlow::Node representing the value written by ReadUint64 to
  *  its reference parameter. This is the correct source node for

@@ -9,9 +9,7 @@
  * uint64_t& reference parameter, NOT the pre-call input via exprNode).
  * Global flow cannot connect reference-writes without asDefiningArgument;
  * using exprNode(getArgument(0)) yields 0 results. Source is file-scoped
- * to the known IPC stub files (unscoped Global flow yields 0 on rosen).
- * [src: recipe §4 source=asDefiningArgument, §7 E7b-global-flowpath 8
- * results, §12.4; task: scope isSource to specific files on large DBs]
+ * to the known IPC stub files (unscoped Global flow yields 0 results).
  *
  * Only attempt after Q2 localFlow succeeds on scoped candidates.
  * On large DBs, scope isSource/isSink to specific files.

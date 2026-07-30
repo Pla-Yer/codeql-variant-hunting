@@ -14,7 +14,7 @@
  *   asDefiningArgument instead [of asExpr]".
  *
  * Verified: codeql query compile --check-only PASSED on cpp-all 12.0.0.
- * Verified: rosen none DB produces ReadUint64 output nodes (biopsy E1/E4).
+ * Verified on a none-mode DB: produces ReadUint64 output nodes.
  *
  * Contrast with smoke_node_asExpr.ql — asExpr is for value-returning calls
  * (e.g. raw-byte read returning a pointer), NOT for reference-output calls.

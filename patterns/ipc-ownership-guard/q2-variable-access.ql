@@ -12,9 +12,6 @@
  * scoping heuristic to avoid cross-case false positives in switch bodies,
  * not a flow proof.
  *
- * [src: skill decision tree localFlow -> localTaint -> variable-access;
- *   recipe §3 per-pair scoping for giant switch functions]
- *
  * @kind table
  * @id oh/g2d/q2-variable-access
  */

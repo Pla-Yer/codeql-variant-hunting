@@ -5,13 +5,12 @@
 > **First pick the correct SOURCE NODE** (asDefiningArgument vs asExpr — see "Source node
 > selection" above). The flow algorithm choice below only matters after the source node is right.
 > On direct transmission both localFlow and localTaint hit; they diverge only on derived flow.
-> [src: recipe §4, §5]
 
 ```
 1. DataFlow::localFlow(src, sink)
    - Value-preserving: assignments, field accesses, casts that preserve value
    - Use for most bug patterns (IPC key → cache operation, length → copy, etc.)
-   - On direct transmission localFlow and localTaint BOTH hit (biopsy E5a, 28s each)
+   - On direct transmission localFlow and localTaint BOTH hit (each ~30s on a small DB)
    ↓ misses known positive
 
 2. TaintTracking::localTaint(src, sink)
@@ -28,11 +27,32 @@
 ```
 
 **Scope: per-pair vs full-function is scale-dependent, not a fallback.** On a small
-(none-mode) DB per-pair (29s) ≈ full-function (32s) — use either. On giant switch functions
+(none-mode) DB per-pair ≈ full-function in runtime — use either. On giant switch functions
 (e.g. `OnRemoteRequest`, 2000–3300 lines, hundreds of cases), per-pair pinning is REQUIRED
-even with few pairs — stress-test T3b proved a SINGLE pair still times out at 30min on the 110M
-build DB. Pin by semantic proximity (DB-independent), not absolute line numbers (which drift
-between DBs). [src: recipe §3, §11, §12.3]
+even with few pairs — a SINGLE pair can still time out at 30min on a 110M build DB. Pin by
+semantic proximity (DB-independent), not absolute line numbers (which drift between DBs).
+
+## QL pitfalls
+
+### Diagnostic queries must live inside a qlpack
+
+A bare `.ql` file in `/tmp/` (or anywhere outside a qlpack declaring `codeql/cpp-all`)
+fails compile-check with `Could not locate a dbscheme` / `could not resolve module cpp`.
+Diagnostic/ad-hoc queries MUST be placed inside the hunt workspace's `queries/`
+directory (already a qlpack — `init_hunt.py` copies `qlpack.yml` +
+`codeql-pack.lock.yml` there), or run with `codeql query run --search-path=<qlpack-dir>`
+only if the qlpack resolves `codeql/cpp-all`. The workspace `queries/` is the
+canonical location; `init_hunt.py --auto-locate-seed` writes its locate query there
+for exactly this reason.
+
+### No `if-then-else` expressions in `select`
+
+QL conditional expressions cannot appear directly as a `select` column — a query
+like `select ..., (if exists(...) then "GUARDED" else "UNGUARDED")` fails with
+`expected a term but found an expression`. Split into TWO queries — one with the
+`exists(...)` condition (GUARDED set) and one with `not exists(...)` (UNGUARDED
+set) — or build the column with string concatenation / a predicate that returns a
+string. The q3-guard / q3-verify-guarded pair is the canonical split form.
 
 ## API reference: use smoke queries, not text
 
@@ -66,22 +86,22 @@ All API examples are in `references/codeql-compat/2.26.1-cpp-all-12.0.0/` as com
 
 The source `DataFlow::Node` depends on HOW the source API exposes the attacker value,
 not on localFlow-vs-localTaint. Picking the wrong node joins a different (wrong) value
-even when the count looks identical. [src: recipe §4, §12.4]
+even when the count looks identical.
 
 | Source API shape | Correct source node | Wrong node (do NOT use) |
 |------------------|----------------------|--------------------------|
 | Reference-output: `ReadUint64(uint64_t& v)` writes `v` by non-const ref | `n.asDefiningArgument() = fc.getArgument(0)` — tracks the WRITTEN output value | `asExpr()`/`exprNode(fc)` — tracks the pre-call INPUT (stale) value |
 | Return-value: `ptr = ReadRaw(len)` returns the value | `DataFlow::exprNode(fc)` / `fc.asExpr()` — the call's return value | (n/a — no reference write) |
 
-**Count cannot distinguish them:** biopsy `E4-rosen-asexpr` (asExpr) and `E1-rosen-def`
-(asDefiningArgument) both return count=1 for the same 1284→1289 pair, because on direct
-transmission both nodes join. The distinction is SEMANTIC: only `asDefiningArgument` is the
-security-relevant (post-call attacker output) source for reference-output APIs. [src: recipe §4]
+**Count cannot distinguish them:** `asExpr` and `asDefiningArgument` both return count=1 for
+the same direct-transmission pair, because both nodes join. The distinction is SEMANTIC: only
+`asDefiningArgument` is the security-relevant (post-call attacker output) source for
+reference-output APIs.
 
-**On direct transmission both localFlow and localTaint hit** (biopsy `E5a-localflow`/`E5a-localtaint`,
-both count=1, 28s). Do NOT misread a localFlow miss as a source/sink modeling regression before
-checking the source node API. The two algorithms only diverge on derived/transformed flow
-(arithmetic, casts, field access). [src: recipe §5]
+**On direct transmission both localFlow and localTaint hit** (both ~30s on a small DB). Do NOT
+misread a localFlow miss as a source/sink modeling regression before checking the source node
+API. The two algorithms only diverge on derived/transformed flow (arithmetic, casts, field
+access).
 
 ## Performance anti-patterns
 
@@ -174,10 +194,10 @@ For multi-container invariants, validate the complete relation. A check on `A.si
 
 ### Q3 guard analysis (updated: IRGuards primary)
 
-> **IRGuards is viable on a small (none-mode) DB** — biopsy `E6-1-controls-rosen` completes in
-> 49s with `testIsTrue=true` on rosen+32G. IRGuards only dies on giant build DBs (110M +
-> 2000-line `OnRemoteRequest`, stress-test T1 2701s). Default to IRGuards on small DBs; fall
-> back to AST `sameCaseBlock` only when the DB is giant. [src: recipe §6, §12.2]
+> **IRGuards is viable on a small (none-mode) DB** — it completes in ~1min with
+> `testIsTrue=true` on a small DB. IRGuards only dies on giant build DBs (110M +
+> 2000-line `OnRemoteRequest`). Default to IRGuards on small DBs; fall back to AST
+> `sameCaseBlock` only when the DB is giant.
 
 #### Primary method: GuardCondition.controls()
 
@@ -196,9 +216,9 @@ is only reachable when the guard evaluates to a specific value.
 
 **`testIsTrue` is a discriminator — you MUST decode and report it.** `testIsTrue=true`
 means the sink is on the guard's TRUE (safe) branch; `testIsTrue=false` means the sink
-sits on the guard's FAILURE branch (guard does NOT protect it — false positive). Biopsy
-`E6-5c-wrongbranch` returned count=0 precisely because the guard controlled the wrong
-branch. A result with `testIsTrue=false` is NOT a proven-safe guard. [src: recipe §6.3, §12.5]
+sits on the guard's FAILURE branch (guard does NOT protect it — false positive). A query
+returns count=0 precisely when the guard controls the wrong branch. A result with
+`testIsTrue=false` is NOT a proven-safe guard.
 
 #### Supplementary: Dominance
 
@@ -212,37 +232,36 @@ strictlyDominates(guardBlock, sinkBlock)
 #### Production Q3 = set-difference (not per-candidate not-exists)
 
 To find unguarded candidates at scale, do NOT run `not exists effectiveGuard(...)` per
-candidate — on a giant DB a SINGLE pair's `not exists` times out at 30min (stress-test T3b).
-Instead use a **set-difference**: [src: recipe §6.4, §12.6]
+candidate — on a giant DB a SINGLE pair's `not exists` times out at 30min.
+Instead use a **set-difference**:
 
 1. `exists(GuardCondition gc | effectiveGuard(src, sink, gc))` → the PROVEN-GUARDED set G
-   (biopsy `E6-4-exists`: releasing the guard line costs only +2s/4% over pinning it).
+   (releasing the guard line is only marginally more expensive than pinning it).
 2. Full candidate set C − G = the UNRESOLVED set U (disposition=unresolved, no proven guard).
 3. U are the unguarded candidates — no per-candidate `not exists` needed.
 
 Per-candidate `not exists` is viable ONLY on a small DB for single-point recheck
-(biopsy `E6-6-seed-notexists` 104s); it must NOT be the default strategy. [src: recipe §6.4]
+(~2min on a small DB); it must NOT be the default strategy.
 
 #### When IRGuards is unavailable (giant build DB only)
 
 Fall back to:
 1. AST sameCaseBlock via `SwitchCase.getAStmt+()` (case_scope_diag.qll) — diagnostic, not proof.
-   Do NOT use `getEnclosingStmt+()` (self-loop, returns 0 on all DBs). [src: recipe §8, §12.1]
+   Do NOT use `getEnclosingStmt+()` (self-loop, returns 0 on all DBs).
 2. Line-proximity — heuristic only, classification max=static_candidate
 
 ### Q4: global path
 
 Define narrow sources and sinks first. Add flow summaries for project wrappers and barriers for successful validation or fail-closed returns. Produce a path query when reviewers need reachability evidence.
 
-**Global flow is viable on a small (none-mode) DB** — biopsy `E7a-global-flow` completes in
-73s/count=8 on rosen+32G; `flowPath` path-problem overhead is negligible (`E7b-flowpath` 72s).
-On the 110M build DB global flow is dead (stress-test T4 1801s timeout). [src: recipe §7, §12.7]
+**Global flow is viable on a small (none-mode) DB** — it completes in ~1min with ~8 results;
+`flowPath` path-problem overhead is negligible (~1min). On a full-build DB global flow is dead
+(times out at ~30min).
 
 **Known limitation — deep multi-hop indirect flow.** Default `DataFlow::Global` reaches 1-hop
-cross-function wrappers (biopsy found 3 such paths) but does NOT reach deep chains like
-stub→wrapper→`rs_image_base`→`RSImageCache` (0 paths in `E7a`). Modeling these requires
-`isAdditionalFlowStep` / field-store / virtual-dispatch modeling — out of the default recipe.
-[src: recipe §7, §12.7]
+cross-function wrappers but does NOT reach deep chains like
+stub→wrapper→`rs_image_base`→`RSImageCache`. Modeling these requires
+`isAdditionalFlowStep` / field-store / virtual-dispatch modeling — beyond the default method.
 
 ## Running an exploratory query
 

@@ -29,6 +29,11 @@ where
   callVA.getTarget() = v and
   // NOT in the sink list — this is the adversarial check
   not isCacheOperationCall(call) and
+  // Exclude the guard family (ExtractPid/IsValidCallingPid). A guard naturally
+  // receives the ReadUint64'd value (it must inspect it), so without this
+  // filter q5a floods with "ExtractPid(...) — not in sink list" noise that
+  // buries real missed sinks.
+  not isOwnershipGuard(call) and
   // Exclude obvious non-sinks (logging, reply writing, etc.)
   not call.getTarget().getName().matches("Write%") and
   not call.getTarget().getName().matches("RS_LOG%") and

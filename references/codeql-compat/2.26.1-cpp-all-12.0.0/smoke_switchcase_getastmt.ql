@@ -13,8 +13,8 @@
  *   s  = sc.getAStmt+()           // a statement under this case (transitive)
  *   fc.getEnclosingStmt() = sc.getAStmt+()   // a call inside this case
  *
- * Source: biopsy E8 v2 working query — verified rosen none DB = 12 results,
- *   build DB = 749 results (vs 0 for the getEnclosingStmt* prescription).
+ * Verified on none-mode and build DBs (correctly enumerates case statements;
+ *   vs 0 for the getEnclosingStmt* prescription).
  *
  * Verified: codeql query compile --check-only PASSED on cpp-all 12.0.0.
  */

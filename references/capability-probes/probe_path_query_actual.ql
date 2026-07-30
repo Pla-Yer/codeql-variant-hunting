@@ -9,8 +9,7 @@
  * as limitation.
  *
  * FIX (v1.6.1): Source now uses asDefiningArgument(). Also scoped to
- * the 3 known IPC stub files instead of full-DB. See
- * docs/probe-failure-analysis.md §3-4.
+ * the 3 known IPC stub files instead of full-DB.
  *
  * @kind path-problem
  * @id probe/path-query-actual

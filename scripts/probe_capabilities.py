@@ -186,6 +186,32 @@ def determine_capability(probe_name: str, status: str, count: int) -> str:
     return "unsupported"
 
 
+def _probe_matches(probe_stem: str, cap_key: str, selectors: set[str]) -> bool:
+    """A probe matches if any requested selector equals its file stem, its stem
+    without the probe_ prefix, or its capability key (all case-insensitive)."""
+    stem = probe_stem.lower()
+    stripped = stem.removeprefix("probe_")
+    key = cap_key.lower()
+    return (stem in selectors) or (stripped in selectors) or (key in selectors)
+
+
+def _load_existing(output_path: Path) -> tuple[dict, dict]:
+    """Load a prior capabilities.yaml for --resume. Returns
+    (capabilities, probe_results)."""
+    if not output_path.exists():
+        return {}, {}
+    try:
+        data = yaml.safe_load(output_path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return {}, {}
+    return data.get("capabilities", {}) or {}, data.get("probe_results", {}) or {}
+
+
+# Statuses that count as "completed" for --resume (skip re-running).
+# error/compile_failed are re-run — they may be transient (fixed query, cleared lock).
+_TERMINAL_STATUSES = ("ok", "timeout")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Run capability probes on a CodeQL database."
@@ -197,6 +223,14 @@ def main() -> int:
                         help="Per-probe timeout in seconds")
     parser.add_argument("--hunt-dir", default=".",
                         help="Hunt workspace directory (for relative output path)")
+    parser.add_argument("--probes", default=None,
+                        help="Comma-separated subset of probes to run, by file stem "
+                             "(e.g. probe_switchcase_scope) or capability key "
+                             "(e.g. switch_case_scope). Default: all probes.")
+    parser.add_argument("--resume", action="store_true",
+                        help="Skip probes already completed (ok/timeout) in the existing "
+                             "capabilities.yaml and merge new results into it. Lets you "
+                             "run probes in batches, each within a single command timeout.")
     args = parser.parse_args()
 
     skill_dir = Path(__file__).resolve().parent.parent
@@ -206,21 +240,63 @@ def main() -> int:
         print(f"ERROR: probe directory not found: {probe_dir}", file=sys.stderr)
         return 1
 
-    probes = sorted(probe_dir.glob("probe_*.ql"))
-    if not probes:
+    all_probes = sorted(probe_dir.glob("probe_*.ql"))
+    if not all_probes:
         print(f"ERROR: no probe_*.ql files found in {probe_dir}", file=sys.stderr)
         return 1
 
-    print(f"Running {len(probes)} capability probes on {args.db}")
+    # Optional subset selection
+    if args.probes:
+        selectors: set[str] = set()
+        for s in args.probes.split(","):
+            s = s.strip()
+            if not s:
+                continue
+            s_low = s.lower()
+            selectors.add(s_low)
+            selectors.add(s_low.removeprefix("probe_"))
+        probes = [p for p in all_probes
+                  if _probe_matches(p.stem, PROBE_KEY_MAP.get(p.stem, p.stem), selectors)]
+        if not probes:
+            avail = ", ".join(sorted(
+                PROBE_KEY_MAP.get(p.stem, p.stem) for p in all_probes))
+            print(f"ERROR: --probes matched no probe. Available capability keys: {avail}",
+                  file=sys.stderr)
+            return 1
+        skipped = [p.stem for p in all_probes if p not in probes]
+        if skipped:
+            print(f"Note: --probes selected {len(probes)}/{len(all_probes)}; "
+                  f"skipped: {', '.join(skipped)}")
+    else:
+        probes = all_probes
+
+    output_path = Path(args.hunt_dir) / args.output
+
+    # --resume: reuse results already in capabilities.yaml
+    if args.resume:
+        capabilities, probe_results = _load_existing(output_path)
+        if capabilities:
+            print(f"Resume: loaded {len(capabilities)} existing capability result(s) "
+                  f"from {output_path}")
+    else:
+        capabilities, probe_results = {}, {}
+
+    print(f"Running {len(probes)} capability probe(s) on {args.db}")
     print(f"Timeout: {args.timeout}s per probe")
+    if args.resume:
+        print("Mode: resume (skipping already-completed probes)")
     print()
 
-    capabilities = {}
-    probe_results = {}
-
     for probe_path in probes:
-        probe_name = PROBE_KEY_MAP.get(probe_path.stem, probe_path.stem.replace("probe_", ""))
+        probe_name = PROBE_KEY_MAP.get(probe_path.stem, probe_path.stem)
         print(f"  [{probe_name}] ", end="", flush=True)
+
+        # --resume: skip probes with a terminal result already recorded
+        if args.resume and probe_name in probe_results and \
+                probe_results[probe_name].get("status") in _TERMINAL_STATUSES:
+            print(f"cached ({probe_results[probe_name].get('status')}) "
+                  f"→ {capabilities.get(probe_name)}")
+            continue
 
         status, count, csv_path = run_probe(args.db, str(probe_path), args.timeout)
         cap_value = determine_capability(probe_name, status, count)
@@ -269,7 +345,6 @@ def main() -> int:
         print(f"{elapsed_note} → {cap_value}")
 
     # Write capabilities.yaml
-    output_path = Path(args.hunt_dir) / args.output
     output_data = {"capabilities": capabilities, "probe_results": probe_results}
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w") as f:

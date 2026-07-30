@@ -65,10 +65,10 @@ int OnRemoteRequest(uint32_t code, MessageParcel& data, MessageParcel& reply, Me
 
 ### Guard scoping
 
-Guards must be scoped to the same case block, not the entire function. Use `oh_ipc_case_scope.qll`:
+Guards must be scoped to the same case block, not the entire function. Use `case_scope_diag.qll`:
 
 ```ql
-import oh_ipc_case_scope
+import case_scope_diag
 // guardInSameCase(sourceCall, guardCall) — same SwitchCase, guard after source
 ```
 

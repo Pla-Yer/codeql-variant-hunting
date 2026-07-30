@@ -92,6 +92,9 @@
         "object",
         "null"
       ]
+    },
+    "detail": {
+      "type": "string"
     }
   },
   "additionalProperties": false

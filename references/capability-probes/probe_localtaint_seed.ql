@@ -11,7 +11,7 @@
  * FIX (v1.6.1): Source node now uses asDefiningArgument() instead of
  * exprNode(getArgument(0)). ReadUint64 writes via non-const reference;
  * the source is the OUTPUT value (post-call), not the INPUT value
- * (pre-call). See docs/probe-failure-analysis.md §3.
+ * (pre-call).
  *
  * @kind table
  * @id probe/localtaint-seed

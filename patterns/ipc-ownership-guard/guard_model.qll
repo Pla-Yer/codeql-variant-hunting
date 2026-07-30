@@ -83,7 +83,6 @@ predicate effectiveGuard(
   // that flows from source to sink.
   // FIX (v1.6.1): Use asDefiningArgument() for the ReadUint64 output value,
   // not exprNode(getArgument(0)) which is the input value.
-  // See docs/probe-failure-analysis.md §3
   exists(DataFlow::Node sourceOutput |
     sourceOutput.asDefiningArgument() = sourceCall.getArgument(0) and
     TaintTracking::localTaint(

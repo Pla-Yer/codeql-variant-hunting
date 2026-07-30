@@ -40,6 +40,28 @@
     "missing_invariant": {
       "type": "string"
     },
+    "sink": {
+      "type": "string"
+    },
+    "source_location": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "function": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "line"
+      ],
+      "additionalProperties": false
+    },
     "evidence_chain": {
       "type": "object",
       "properties": {

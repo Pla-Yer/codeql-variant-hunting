@@ -61,7 +61,7 @@ def _kill_java_orphans() -> None:
     lock and poisons every subsequent query ("cache directory is already
     locked by another running process"). We kill such orphans by scanning
     /proc/*/comm (pkill/ps hang under memory pressure).
-    [src: probe_capabilities.py:50-70 (canonical orphan reaping)]"""
+    """
     proc_dir = Path("/proc")
     for entry in proc_dir.iterdir():
         if not entry.name.isdigit():
@@ -79,7 +79,7 @@ def _kill_java_orphans() -> None:
 
 def clear_cache_lock(db: str) -> None:
     """Remove a stale IMB cache lock so the next query can start cleanly.
-    [src: probe_capabilities.py:73-79 (canonical lock clearing)]"""
+    """
     lock = Path(db) / CODEQL_CACHE_LOCK
     try:
         lock.unlink(missing_ok=True)
@@ -91,7 +91,7 @@ def run_with_reap(cmd: list[str], timeout: int) -> tuple[int, str, str]:
     """Run a query command in its own session; on timeout SIGKILL the whole
     process group so the CodeQL Java engine cannot be orphaned. Returns
     (exit_code, stdout, stderr); -1 indicates a timeout.
-    [src: probe_capabilities.py:82-110 (start_new_session + killpg + reap)]"""
+    """
     try:
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -140,7 +140,7 @@ def run_query(
     Uses start_new_session + killpg(SIGKILL) + _kill_java_orphans +
     clear_cache_lock so a timeout cannot orphan the Java engine or poison the
     IMB cache lock for later queries.
-    [src: probe_capabilities.py:122-147 (clear lock before+after; run_with_reap)]"""
+    """
     cmd = [
         "codeql", "query", "run",
         "--database", db,
@@ -200,7 +200,7 @@ def generate_stage_yaml(
     result_count is an int (ok) or the string 'unknown'
     (timeout/error/compile_failed) — a timeout is NOT recorded as 0, because
     absence of evidence is not evidence of absence.
-    [src: M5 from biopsy recipe — timeout≠0; honest status; D2 from docs/codeql-better-utilization-plan.md §4C]"""
+    """
     stage_data = {
         "stage": stage,
         "status": status,

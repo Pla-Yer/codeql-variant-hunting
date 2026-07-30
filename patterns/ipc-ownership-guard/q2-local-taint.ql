@@ -11,13 +11,9 @@
  * pre-call input). Sink node = the cache-operation call's first argument.
  *
  * Scoping: same enclosing function + source before sink (semantic-proximity
- * pinning, DB-independent — works on rosen 1284/1289 and build 1305/1310
+ * pinning, DB-independent — works across different extraction modes
  * where line numbers drift). This scoping is NOT the flow proof;
  * TaintTracking::localTaint is the proof.
- *
- * [src: biopsy E1-rosen-def — real localTaint connects seed src@1284 ->
- *   sink ClearUifirstCache@1289 in 29s on rosen; recipe §4 source=
- *   asDefiningArgument; recipe §11 semantic-proximity pinning]
  *
  * @kind table
  * @id oh/g2d/q2-local-taint

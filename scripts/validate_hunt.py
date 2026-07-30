@@ -345,7 +345,13 @@ def check_confidence_taxonomy(candidates: list, model: dict, errors: list, warni
 
 
 def check_cross_counts(candidates: list, stages: dict, errors: list, warnings: list):
-    """Cross-check: candidates with E2 should be <= Q2 result_count."""
+    """Cross-check: candidates with E2 should be <= Q2 result_count.
+
+    E3 is special-cased to a WARNING (not error): Q3's result_count may record
+    only the UNGUARDED candidates (from a `not exists effectiveGuard` query),
+    while GUARDED candidates (proven safe via a separate effectiveGuard query)
+    also carry E3 evidence. So candidates-with-E3 can legitimately exceed the
+    single-query Q3 result_count. Reconcile via stage-Q3 notes instead."""
     for level, stage_name in [("E1", "Q1"), ("E2", "Q2"), ("E3", "Q3")]:
         stage = stages.get(stage_name)
         if not stage or "result_count" not in stage:
@@ -358,9 +364,18 @@ def check_cross_counts(candidates: list, stages: dict, errors: list, warnings: l
             continue
         actual = sum(1 for c in candidates if c.get("evidence_chain", {}).get(level) is not None)
         if actual > expected_max:
-            errors.append(
-                f"Candidates with {level}={actual} exceeds {stage_name} result_count={expected_max}"
-            )
+            if level == "E3":
+                # E3 result_count may cover only unguarded OR only guarded;
+                # both classes carry E3. Warn rather than hard-fail.
+                warnings.append(
+                    f"Candidates with E3={actual} exceeds Q3 result_count={expected_max} — "
+                    "if Q3 result_count records only unguarded (or only guarded), ensure "
+                    "stage-Q3 notes document the source of the other E3 class"
+                )
+            else:
+                errors.append(
+                    f"Candidates with {level}={actual} exceeds {stage_name} result_count={expected_max}"
+                )
         if stage_name == "Q2" and expected_max > 0:
             warnings.append(
                 f"Q2 flow coverage: {actual}/{len(candidates)} candidates have E2 evidence"

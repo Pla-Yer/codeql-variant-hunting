@@ -40,11 +40,11 @@ Read `patterns/<pattern>/profile.md` for the pattern's semantics before starting
 
 ### Entry points
 - `scripts/run_hunt.py` — the orchestrator and sole supported entry point for formal evidence. Subcommands: `init`, `probe`, `profile`, `execute`, `validate`, `export`. `run_hunt.py init` delegates to `scripts/init_hunt.py`; `run_hunt.py execute` compile-checks → runs with budget → decodes → writes stage YAML.
-- `scripts/init_hunt.py` — initialize a hunt workspace from a pattern profile (`--pattern <pattern>`); used directly for one-off workspace creation.
+- `scripts/init_hunt.py` — initialize a hunt workspace from a pattern profile (`--pattern <pattern>`); used directly for one-off workspace creation. Supports `--auto-locate-seed` (runs an AST query on `--database` to find the seed's real line, avoiding build-vs-DB line drift) and `--sink` to disambiguate among multiple source-API calls in a multi-case stub.
 Direct `codeql` CLI calls are for diagnostics/query development only. All formal results must pass `run_hunt.py execute` then `run_hunt.py validate`.
 
 ### DB + environment requirements
-1. **qlpack, not bare .ql.** Queries MUST run inside a qlpack declaring `codeql/cpp-all` (e.g. `patterns/<pattern>/qlpack.yml` has `dependencies: { codeql/cpp-all: "*" }`). A bare `.ql` run directly fails with `import cpp` / `import semmle.code...` unresolved. Run via `run_hunt.py execute` (resolves the qlpack) or `codeql query run --search-path=<qlpack-dir>`.
+1. **qlpack, not bare .ql.** Queries MUST run inside a qlpack declaring `codeql/cpp-all` (e.g. `patterns/<pattern>/qlpack.yml` has `dependencies: { codeql/cpp-all: "*" }`). A bare `.ql` run directly fails with `import cpp` / `import semmle.code...` unresolved. Run via `run_hunt.py execute` (resolves the qlpack) or `codeql query run --search-path=<qlpack-dir>`. **Diagnostic/ad-hoc queries must be placed inside the hunt workspace `queries/` dir** (already a qlpack — `init_hunt.py` copies `qlpack.yml` + `codeql-pack.lock.yml` there); a bare `.ql` in `/tmp` fails compile-check. See `references/cpp-query-playbook.md` §"QL pitfalls".
 2. **Use a small none-mode/build-mode DB.** Default to a subsystem-class DB (~1–5M LoC, e.g. a graphic_2d none-mode DB). The full-OH build DB (~110M LoC) is a **DataFlow dead zone**: `DataFlow`-import materialization times out — do NOT attempt `localTaint`/`IRGuards`/`DataFlow::Global` on it; even per-pair scoped queries time out at 30min with 0 results. AST-level queries still complete (~1 min).
 3. **Always pass `--ram=32768` (32G).** Harmless on small DBs and leaves headroom for `IRGuards`/`DataFlow::Global`. 32G is NOT a silver bullet — it does NOT make a full-build DB viable for taint queries.
 
@@ -57,10 +57,10 @@ Each stage produces a `stage-*.yaml` recording execution metadata. See `schemas/
 Details: `references/stage-contracts.md`.
 
 ### P0 — Preflight
-Prove: CLI, packs, DB, smoke queries, AND **database capabilities** are usable. Capability probing (`scripts/probe_capabilities.py`) is MANDATORY in P0 — run it on the real target function, not deferred. Deferring risks discovering a capability is unviable only at Q3, after burning the query budget.
+Prove: CLI, packs, DB, smoke queries, AND **database capabilities** are usable. Capability probing (`scripts/probe_capabilities.py`) is MANDATORY in P0 — run it on the real target function, not deferred. Deferring risks discovering a capability is unviable only at Q3, after burning the query budget. `probe_capabilities.py` supports `--probes <subset>` + `--resume` (skip already-completed probes) so 6 probes can run in batches within a single command timeout. Seed line drifts between build-tree source and the target DB — use `init_hunt.py --auto-locate-seed` (or run the pattern's q1-cooccurrence.ql on the DB to read the real line) BEFORE init.
 
 ### R0 — Text Recall
-Prove: text-layer source/sink/guard inventory exists. Use grep/rg. Label `E0`.
+Prove: text-layer source/sink/guard inventory exists. Use grep/rg. Label `E0`. R0 grep may use the build/source tree (line numbers are REFERENCE-ONLY — they drift across extraction modes/revisions); the seed line for init MUST come from a target-DB query (see P0 `--auto-locate-seed`).
 
 ### Q0 — Seed Recall
 Prove: seed is in the DB. Use AST semantic anchors. If Q0 fails, diagnose extraction.
@@ -76,7 +76,7 @@ Prove: no effective guard, OR guard proven safe. Primary: `GuardCondition.contro
 
 **E3 `method` field** (in `candidates/*.yaml`): record `IRGuards_dominance` (umbrella) or the specific technique — `IRGuards` (primary) or `Dominance` (supplementary); all three are proof-tier and accepted by the validator. Record `line_proximity` only for the heuristic fallback (caps the candidate at `static_candidate`, never proof-tier).
 
-**Production Q3 = set-difference, not per-candidate `not exists`** (per-pair `not exists` times out at ~30min on giant DBs); decode `testIsTrue` (true = sink on safe branch, false = sink on guard's failure branch — not proven-safe). Full strategy + timing: `references/stage-contracts.md` §Q3, `references/cpp-query-playbook.md` §"Q3 guard analysis".
+**Production Q3 = set-difference, not per-candidate `not exists`** (per-pair `not exists` times out at ~30min on giant DBs); decode `testIsTrue` (true = sink on safe branch, false = sink on guard's failure branch — not proven-safe). Two complementary queries: `q3-guard.ql` (UNGUARDED, `not exists effectiveGuard`) + `q3-verify-guarded.ql` (GUARDED, `exists effectiveGuard` → excluded_with_proof); both use localTaint scoping identical to Q2 so no pair is silently dropped. **stage-Q3 `result_count` = |unguarded| + |guarded| (both carry E3).** Full strategy + timing: `references/stage-contracts.md` §Q3, `references/cpp-query-playbook.md` §"Q3 guard analysis".
 
 ### Q4a — Boundary Evidence
 Prove: source from attacker-controlled trust boundary. Label `E4a`.

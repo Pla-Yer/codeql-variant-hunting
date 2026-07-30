@@ -35,6 +35,8 @@ stage:
       type: [object, "null"]
     profiling:
       type: [object, "null"]
+    detail:
+      type: string
 
 candidate:
   required: [candidate_id, seed_id, location, missing_invariant, evidence_chain]
@@ -54,6 +56,16 @@ candidate:
         function: {type: string}
     missing_invariant:
       type: string
+    sink:
+      type: string
+    source_location:
+      type: object
+      required: [file, line]
+      additionalProperties: false
+      fields:
+        file: {type: string}
+        line: {type: integer}
+        function: {type: string}
     evidence_chain:
       type: object
       fields:
