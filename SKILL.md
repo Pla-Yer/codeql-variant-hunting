@@ -28,6 +28,8 @@ Symptoms/situations that trigger it:
 
 Each hunt uses a **pattern profile** from `patterns/<pattern>/`. A profile contains the vulnerability semantics: seed schema, source/sink/guard model, Q0-Q5 queries, and test packs.
 
+A profile MAY declare an optional `sibling_discovery` block (`profile.yaml`: `enabled`, `scope`/`challenge_scope` repo-relative path patterns, `entry_contract`, `queries` inventory/classify/challenge, `shape_library`, `known_canaries`). When enabled, the S1a/S1b stages (§3) enumerate same-shape sibling source/sink APIs and materialize exactly the kept callsites into a generated `SiblingModel.qll` that Q1 imports (`isSiblingSourceCall`/`isSiblingSinkCall`). When absent/disabled, a `none()` stub is installed and the hunt is seed-only.
+
 Available profiles:
 - `patterns/raw-byte-dereference/` — raw-byte read → unsafe pointer dereference
 - `patterns/ipc-ownership-guard/` — IPC Parcel uint64 read → cache operation with missing ownership guard
@@ -39,8 +41,10 @@ Read `patterns/<pattern>/profile.md` for the pattern's semantics before starting
 ## 2. Execution entry point and environment
 
 ### Entry points
-- `scripts/run_hunt.py` — the orchestrator and sole supported entry point for formal evidence. Subcommands: `init`, `probe`, `profile`, `execute`, `validate`, `export`. `run_hunt.py init` delegates to `scripts/init_hunt.py`; `run_hunt.py execute` compile-checks → runs with budget → decodes → writes stage YAML.
-- `scripts/init_hunt.py` — initialize a hunt workspace from a pattern profile (`--pattern <pattern>`); used directly for one-off workspace creation. Supports `--auto-locate-seed` (runs an AST query on `--database` to find the seed's real line, avoiding build-vs-DB line drift) and `--sink` to disambiguate among multiple source-API calls in a multi-case stub.
+- `scripts/run_hunt.py` — the orchestrator and sole supported entry point for formal evidence. Subcommands: `init`, `probe`, `profile`, `execute`, `validate`, `export`. `run_hunt.py init` delegates to `scripts/init_hunt.py`; `run_hunt.py execute` compile-checks → runs with budget → decodes → writes stage YAML (for `--stage S1b` writes `status: query_complete` + `materialization_status: pending`; materialization is a separate step below). `execute` forwards `--ram` (default 32768) to `codeql query run` via `codeql_resource_args` (before the `--` separator).
+- `scripts/init_hunt.py` — initialize a hunt workspace from a pattern profile (`--pattern <pattern>`); used directly for one-off workspace creation. Supports `--auto-locate-seed` (runs an AST query on `--database` to find the seed's real line, avoiding build-vs-DB line drift) and `--sink` to disambiguate among multiple source-API calls in a multi-case stub. When the profile has `sibling_discovery.enabled`, init copies `SiblingIdentity.qll` (L0 generic), generates `SiblingScope.qll` (from the profile scope block), and synthesizes a `none()` `SiblingModel.qll` stub into `workspace/queries/` so Q1's `import SiblingModel` resolves pre-S1.
+- `scripts/materialize_sibling_model.py` — (S1b) atomic materialization: validate S1a/S1b artifacts → generate callsite-exact `SiblingModel.qll` → compile-check → atomic replace + manifest. Run after `run_hunt.py execute --stage S1b`; S1b is `complete` ONLY after this script exits 0.
+- `scripts/run_spec_api_smoke.py` + `references/sibling-discovery/smoke_spec_apis.ql` — P0 spec/API smoke gate (compile-checks every CodeQL API the spec uses; mandatory before S1a for an enabled profile). `references/sibling-discovery/scope_path_format_probe.ql` asserts raw `getRelativePath()` format (no leading `/`) before S1a.
 Direct `codeql` CLI calls are for diagnostics/query development only. All formal results must pass `run_hunt.py execute` then `run_hunt.py validate`.
 
 ### DB + environment requirements
@@ -50,9 +54,11 @@ Direct `codeql` CLI calls are for diagnostics/query development only. All formal
 
 ## 3. Stage protocol
 
-Stages: `P0 → R0 → Q0 → Q1 → Q2 → Q3 → Q4a → Q4b → Q5 → A6 → V7`
+Stages: `P0 → R0 → S1a → S1b → Q0 → Q1 → Q2 → Q3 → Q4a → Q4b → Q5 → A6 → V7`
 
 Each stage produces a `stage-*.yaml` recording execution metadata. See `schemas/canonical-model.yaml` for field definitions. Per-candidate evidence is tracked separately in `candidates/*.yaml` via `evidence_chain` (E0-E5).
+
+**S1 (sibling discovery) is OPTIONAL per profile** — runs only when `profile.yaml` declares `sibling_discovery.enabled: true` (see §1). When absent/disabled, S1a/S1b are `not_applicable`/omitted and a `none()` `SiblingModel.qll` stub is installed so Q1 still compiles. S1 produces NO evidence (E0–E5 unchanged); kept siblings become Q1 candidates and receive E1 at Q1.
 
 Details: `references/stage-contracts.md`.
 
@@ -61,6 +67,16 @@ Prove: CLI, packs, DB, smoke queries, AND **database capabilities** are usable. 
 
 ### R0 — Text Recall
 Prove: text-layer source/sink/guard inventory exists. Use grep/rg. Label `E0`. R0 grep may use the build/source tree (line numbers are REFERENCE-ONLY — they drift across extraction modes/revisions); the seed line for init MUST come from a target-DB query (see P0 `--auto-locate-seed`).
+
+### S1a — Sibling Shape Inventory (recall, optional)
+Prove: all same-shape source/sink callsites in the profile's `sibling_discovery.scope` are enumerated (pure structural recall — NO classification). Uses `patterns/<pattern>/SiblingShapes.qll` `isSiblingShapeCandidate` over `isSiblingDiscoveryScope`; emits total-string identity fields (`SiblingIdentity.qll` helpers) so Python can compute canonical `candidate_key`/`api_key`. Output: `results/s1a.csv` + `stage-S1a.yaml`. **Compile-check via mirror-qlpack** (co-locate a stub `SiblingScope.qll` + `SiblingIdentity.qll` with the pattern `.qll` — bare `--search-path` does NOT resolve cross-pack imports). On S1a failure → S1b `blocked`. AST-level (no DataFlow) so viable on a build DB.
+
+### S1b — Sibling Classifier + Atomic Materialize (precision, optional)
+Two phases:
+- **S1b-query** — classify EVERY S1a candidate (`candidate_set == S1a` invariant I1) as `keep`/`drop`/`unknown` with a granular `reason_code` over the SAME `Scope ∩ Shape` set. Source classifier: IPC-entry override + Parcel read-family target + three-state receiver (input/known_non_input/unsupported); sink classifier: co-occurrence with a kept source. Output: `results/s1b.csv` + `stage-S1b.yaml status=query_complete`.
+- **S1b-materialize** — `scripts/materialize_sibling_model.py <hunt_dir>`: validate I1 + functional classification + candidate-key uniqueness → generate a **callsite-exact** `SiblingModel.qll` (one `matchesCandidate_<hex>` clause per kept callsite; NO API-global matching) → compile-check → atomic `os.replace` + manifest (`model_hash`/`input_csv_hash`) → `stage-S1b.yaml status=complete`. On any failure: install the `none()` stub (archived prior under `diagnostics/`), write `compile_failed`/`error`. The I3 invariant (generated matches == S1b keep set) is enforced at VALIDATION time by `check_q1_sibling_subset_s1b_keep` (the materializer's `_semantic_probe` is defense-in-depth).
+
+Run order: `run_hunt.py execute --stage S1a` → `run_hunt.py execute --stage S1b` → `materialize_sibling_model.py <hunt_dir>` (separate step; `execute` writes `query_complete`/`materialization_status: pending` for S1b, NOT `complete`). See `references/stage-contracts.md` §S1a/§S1b.
 
 ### Q0 — Seed Recall
 Prove: seed is in the DB. Use AST semantic anchors. If Q0 fails, diagnose extraction.
@@ -85,7 +101,7 @@ Prove: source from attacker-controlled trust boundary. Label `E4a`.
 Prove: complete source→sink path via CodeQL global flow. Label `E4b`.
 
 ### Q5 — Completeness Challenge
-Prove: the current source/sink/guard model has no gaps. Adversarial check via q5a–q5e sub-queries, not a summary.
+Prove: the current source/sink/guard model has no gaps. Adversarial check via q5a–q5e sub-queries, not a summary. For profiles with `sibling_discovery.enabled`, q5f (`patterns/<pattern>/q5f-sibling-coverage.ql`) is an INDEPENDENT name-family oracle (NOT self-proving — uses `Read%`/cache-family by name MINUS `DiscoveryScope ∩ Shape`, distinguishing `scope_miss`/`shape_miss` with a disposition + selective re-run-from-S1a feedback loop).
 
 ### A6 — Assemble
 Prove: all results deduplicated, classified, with evidence_chain. Reconcile candidate count.
@@ -133,6 +149,7 @@ Details: `references/evidence-levels.md`.
 4. Same query timed out → do NOT retry unchanged. Change scope or method.
 5. Degraded stages: record `fallback_reason` and `limitations` in stage YAML.
 6. Before Q2, run relation-scale profiling (`scripts/profile_relation_scale.py`) and use the P0 capability matrix to select flow/guard methods.
+7. **S1a/S1b are AST-level** (shape + classifier queries; NO `DataFlow`/`localTaint`) — they complete in ~2min on a 110M-LoC build DB (the DataFlow dead zone does NOT apply to AST queries). Before S1a, the P0 spec/API smoke (`scripts/run_spec_api_smoke.py`) + the `scope_path_format_probe.ql` MUST pass (they catch unverified APIs / `getRelativePath()` format issues that would otherwise surface only at S1a with a wasted run). S1b-materialize's compile-check is the guard against generated-model syntax errors.
 
 **Source-node semantics (pick per-pattern FIRST, before localFlow-vs-localTaint):** reference-output API (`ReadUint64(uint64_t& out)`) → `n.asDefiningArgument()`; return-value API → `asExpr()` / `DataFlow::exprNode(fc)`. Getting this wrong joins the wrong (stale) value even when the count looks right. Full table + rationale: `references/cpp-query-playbook.md` §"Source node selection".
 
@@ -224,13 +241,19 @@ hunt/
 - `templates/` — variant-candidate.yaml, variant-seed.yaml, hunt-ledger.yaml
 - `scripts/run_hunt.py` — orchestrator (sole entry point for formal evidence); subcommands init/probe/profile/execute/validate/export
 - `scripts/init_hunt.py` — initialize a hunt workspace with a pattern profile
+- `scripts/materialize_sibling_model.py` — (S1b) atomic sibling-model materialization (validate→generate→compile→atomic replace→manifest)
+- `scripts/generate_sibling_scope.py` — generate `SiblingScope.qll` from the profile's `sibling_discovery.scope` block
+- `scripts/generate_sibling_callsite_model.py` — generate the callsite-exact `SiblingModel.qll` from S1b keep rows
+- `scripts/sibling_csv.py` — canonical S1a/S1b CSV reader + deterministic SHA-256 (`candidate_key`/`api_key`/`canonical_hash`)
+- `scripts/run_spec_api_smoke.py` — P0 spec/API smoke gate runner
 - `scripts/probe_capabilities.py` — generate the P0 capability matrix
 - `scripts/profile_relation_scale.py` — relation-scale profiling before Q2
 - `scripts/run_query_with_budget.py` — compile-check → run → decode → stage YAML (used by `run_hunt.py execute`)
 - `scripts/generate_schemas.py` — generate JSON schemas from canonical-model
-- `scripts/validate_hunt.py` — validate hunt completion
+- `scripts/validate_hunt.py` — validate hunt completion (profile-aware S1a/S1b + I1/I2/I3/canary/materialized-model invariants)
 - `scripts/convert_to_rawissues.py` — convert candidates to G2D-Sec RawIssue JSON
-- `schemas/canonical-model.yaml` — single source of truth for all field definitions
+- `schemas/canonical-model.yaml` — single source of truth for all field definitions (stage enum incl. `S1a`/`S1b`; status enum incl. `query_complete`/`blocked`/`invalidated`, retains `compile_failed`)
+- `references/sibling-discovery/` — L0 generic sibling-discovery library (`SiblingIdentity.qll` total helpers, `SiblingModel.qll` stub, `smoke_spec_apis.ql`, `scope_path_format_probe.ql`, README)
 - `references/codeql-compat/` — smoke queries (compile-verified API reference)
 - `references/capability-probes/` — probe `.ql` files run by `scripts/probe_capabilities.py` (P0 capability matrix)
 - `references/stage-contracts.md` — per-stage fact, methods, artifacts, validation criteria (§3 detail)
