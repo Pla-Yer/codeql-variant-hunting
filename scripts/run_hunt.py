@@ -72,6 +72,23 @@ def _clean_db_locks(db_path: str) -> None:
         pass
 
 
+def codeql_resource_args(args: argparse.Namespace) -> list[str]:
+    """Build CodeQL resource-limit CLI flags shared across query subcommands.
+
+    Returns flags in ``--key=value`` form so they sit before any ``--`` separator
+    that precedes a positional argument. A flag is emitted only when its
+    attribute is set (not None).
+    """
+    flags: list[str] = []
+    threads = getattr(args, "threads", None)
+    if threads is not None:
+        flags.append(f"--threads={threads}")
+    ram = getattr(args, "ram", None)
+    if ram is not None:
+        flags.append(f"--ram={ram}")
+    return flags
+
+
 # ========== init subcommand ==========
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -184,10 +201,11 @@ def cmd_execute(args: argparse.Namespace) -> int:
         "codeql", "query", "run",
         "--database", args.db,
         "--output", output_bqrs,
-        "--threads", "0",
     ]
+    cmd.extend(codeql_resource_args(args))
     if args.additional_packs:
         cmd.extend(["--additional-packs", args.additional_packs])
+    cmd.append("--")
     cmd.append(str(query_path))
 
     code, _, stderr = _run_subprocess(cmd, timeout=args.timeout)
@@ -252,6 +270,7 @@ def _generate_stage_yaml(
         "runtime_seconds": elapsed,
         "result_count": result_count,
         "timeout": timed_out,
+        "ram_mb": getattr(args, "ram", None),
         "artifacts": artifacts,
         "fallback_reason": fallback_reason,
         "limitations": limitations or [],
@@ -342,6 +361,10 @@ def main() -> int:
     p_exec.add_argument("--hunt-dir", required=True)
     p_exec.add_argument("--timeout", type=int, default=600)
     p_exec.add_argument("--additional-packs", default=None)
+    p_exec.add_argument("--threads", type=int, default=0,
+        help="Thread limit passed to CodeQL (0 = use all cores)")
+    p_exec.add_argument("--ram", type=int, default=32768,
+        help="RAM limit passed to CodeQL in MB")
     p_exec.set_defaults(func=cmd_execute)
 
     # validate
