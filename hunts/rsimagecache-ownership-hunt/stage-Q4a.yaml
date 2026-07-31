@@ -1,0 +1,13 @@
+stage: Q4a
+status: complete
+method: IPC-Parcel-boundary
+scope: onremoterequest-override
+runtime_seconds: 25
+result_count: 5
+timeout: false
+artifacts:
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/queries/q4a-boundary.ql
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/q4a.bqrs
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/q4a.csv
+fallback_reason: null
+limitations: []

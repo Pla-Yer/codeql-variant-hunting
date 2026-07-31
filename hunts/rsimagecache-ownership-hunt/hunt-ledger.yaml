@@ -1,0 +1,37 @@
+hunt_id: rsimagecache-clearuifirst-unguarded-hunt
+seed_id: rsimagecache-clearuifirst-unguarded
+repository: OpenHarmony/graphic_graphic_2d
+source_revision: unknown
+database:
+  path: /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/rosen-cpp-none-db
+  language: cpp
+  extraction_mode: none
+  scope_notes: []
+toolchain:
+  codeql_cli_version: unknown
+  query_pack_versions: {}
+stages:
+- stage-P0.yaml
+- stage-R0.yaml
+- stage-Q0.yaml
+- stage-Q1.yaml
+- stage-Q2.yaml
+- stage-Q3.yaml
+- stage-Q4a.yaml
+- stage-Q4b.yaml
+- stage-Q5.yaml
+- stage-A6.yaml
+tracks:
+  exploratory:
+    artifact: queries/exploratory/
+    result_count: 0
+  high_confidence:
+    artifact: queries/high-confidence/
+    result_count: 0
+candidates:
+- candidates/variant-001.yaml
+completion:
+  validator_passed: false
+  analysis_maturity: not-started
+  iteration_complete: false
+analysis_maturity: degraded

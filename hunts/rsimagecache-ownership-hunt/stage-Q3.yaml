@@ -1,0 +1,19 @@
+stage: Q3
+status: complete
+method: IRGuards-dominance
+scope: localTaint-pairing-effectiveGuard
+runtime_seconds: 74
+result_count: 8
+timeout: false
+artifacts:
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/queries/q3-guard.ql
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/q3.bqrs
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/queries/q3-verify-guarded.ql
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/q3guarded.bqrs
+fallback_reason: null
+limitations:
+  - "E3 method = IRGuards-dominance via effectiveGuard (GuardCondition.controls() + localTaint same-semantic-value binding) — PROOF-tier. localTaint pairing is IDENTICAL to Q2 (asDefiningArgument source -> sink arg); localTaint completes in ~36s on this none-DB (the P0 probe_localtaint_seed timeout was a FALSE NEGATIVE — see stage-P0/Q2 notes)."
+  - "result_count=8 = 5 UNGUARDED (q3-guard.ql: not exists effectiveGuard) + 3 GUARDED (q3-verify-guarded.ql: exists effectiveGuard -> excluded_with_proof). Set-difference complete; both classes carry E3 proof."
+  - "5 UNGUARDED (all static_candidate-or-higher): ClearUifirstCache@1289, AvcodecVideoGet@274, RegisterTypeface@638, UnRegisterTypeface@659 (rs_service_to_render); AvcodecVideoGet@3403 (rs_client_to_service)."
+  - "3 GUARDED (excluded_with_proof): HasTypeface@2132, RegisterTypeface@2164, UnRegisterTypeface@2191 (rs_client_to_service/render_server — if(IsValidCallingPid(ExtractPid(uniqueId),callingPid)) wraps sink)."
+  - "2 AvcodecVideoStop (ReadUInt64Vector vector source) NOT covered by q3-guard.ql (isReadUint64Call only); their E3 = guard-absence via q3-guard-minimal-vec.ql (line-proximity tier, NOT IRGuards proof) — localTaint cannot trace vector source (q2-local-taint-vec: 0 results). Capped at static_candidate."

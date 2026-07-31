@@ -1,0 +1,21 @@
+stage: R0
+status: complete
+method: text-recall-grep
+scope: build-source-tree
+runtime_seconds: 5
+result_count: 3
+timeout: false
+artifacts: []
+fallback_reason: null
+limitations:
+- R0 line numbers are REFERENCE-ONLY (drift across extraction modes); seed line for
+  init came from the DB (--auto-locate-seed).
+- 'Sources (ReadUint64/ReadUInt64Vector in stubs): present in 3 stubs (rs_client_to_render,
+  rs_service_to_render, rs_client_to_service).'
+- 'Sinks (cache ops in stubs): ClearUifirstCache, HasTypeface, RegisterTypeface, UnRegisterTypeface,
+  AvcodecVideoGet, AvcodecVideoStop.'
+- 'Guards (ExtractPid/IsValidCallingPid): present throughout (some case blocks guarded,
+  seed ClearUifirstCache block + render_process Typeface/Avcodec blocks unguarded).'
+- RSImageCache ops (GetDrawingImageCache/ReleaseDrawingImageCache/etc.) appear ONLY
+  in test files, NOT in stubs — not directly IPC-reachable; the IPC-reachable cache
+  surface is Uifirst/Typeface/Avcodec.

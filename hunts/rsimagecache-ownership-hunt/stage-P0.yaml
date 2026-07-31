@@ -1,0 +1,20 @@
+stage: P0
+status: complete
+method: preflight
+scope: capability-probing
+runtime_seconds: 1200
+result_count: 6
+timeout: false
+artifacts:
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/capabilities.yaml
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/s1a.csv
+fallback_reason: null
+limitations:
+- 'spec/API smoke: OK (385233 positive rows).'
+- 'scope_path_format_probe: OK (getRelativePath has no leading /).'
+- 'local_taint_seed=timeout was a FALSE NEGATIVE: the probe''s query structure matches
+  ALL OnRemote% functions + nested exists(ReadUint64|ClearUifirstCache), inflating
+  cost. The REAL q2-local-taint.ql (clean from-clause, same-function pairing) completes
+  in 14s, q3-guard.ql in 38s. localTaint IS supported on this DB; Q2/Q3 use proof-tier
+  localTaint/IRGuards (not degraded). Only the 2 ReadUInt64Vector pairs (AvcodecVideoStop)
+  cannot be traced by localTaint.'

@@ -1,0 +1,33 @@
+valid: false
+errors:
+- 'check_s1_canaries: seed-source expected s1a=hit but no matching S1a row'
+- 'check_s1_canaries: seed-source expected s1b_decision=keep but no matching S1b row'
+- 'check_s1_canaries: seed-sink expected s1a=hit but no matching S1a row'
+- 'check_s1_canaries: seed-sink expected s1b_decision=keep but no matching S1b row'
+- 'check_s1_canaries: known-source-sibling expected s1a=hit but no matching S1a row'
+- 'check_s1_canaries: known-source-sibling expected s1b_decision=keep but no matching
+  S1b row'
+warnings:
+- Optional stage Q4b not present
+- 'Exploratory track: 1 query file(s)'
+- 'High-confidence track: 1 query file(s)'
+- 'Q2 flow coverage: 7/7 candidates have E2 evidence'
+- "check_q1_sibling_subset_s1b_keep: results/q1-sibling.csv missing (I3 unchecked\
+  \ \u2014 Q1 has not emitted provenance yet)"
+summary:
+  stages_found:
+  - A6
+  - P0
+  - Q0
+  - Q1
+  - Q2
+  - Q3
+  - Q4a
+  - Q5
+  - R0
+  - S1a
+  - S1b
+  - V7
+  candidates_count: 7
+  error_count: 6
+  warning_count: 5

@@ -1,0 +1,46 @@
+stage: Q5
+status: complete
+method: completeness-challenge
+scope: adversarial-subqueries
+runtime_seconds: 60
+result_count: 313
+timeout: false
+artifacts:
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/queries/q5a-unclassified-sinks.ql
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/q5a-unclassified-sinks.csv
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/queries/q5c-guard-asymmetry.ql
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/q5c-guard-asymmetry.csv
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/queries/q5d-alternative-flow-shapes.ql
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/queries/q5f-sibling-coverage.ql
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/q5f-sibling-coverage.csv
+fallback_reason: null
+limitations:
+- 'q5a: 84 unclassified sinks (not in VariantModel sink list). Many are ScreenId-based
+  (GetBrightnessInfo(screenId), NotifyScreenDisconnectInfoToRender(screenId)) — ScreenId
+  does NOT embed a PID (parcel-model.md), correctly excluded. A subset use id/nodeId/listenerId
+  that MAY be PID-embedded (GetBitmap, SetLayerTopForHWC, SetWindowContainer, UnRegisterSurfaceTransactionListener,
+  SetDelegateMode, GetRealtimeRefreshRate, etc.) — candidates for a future sink-model/profile
+  expansion, NOT current-hunt candidates.'
+- 'q5c: 7 guard-asymmetry rows. CONFIRMS real asymmetry for RegisterTypeface / UnRegisterTypeface
+  (guarded in rs_client_to_service/render_server, UNGUARDED in rs_service_to_render/render_process).
+  BUT cross-case FALSE POSITIVES for AvcodecVideoGet/AvcodecVideoStop (q5c has no
+  case-scope + no variable binding, so it pairs a guard from a DIFFERENT case block)
+  — resolved: both Avcodec instances are actually UNGUARDED (per Q3 variable-identity
+  + source reading).'
+- q5c ALSO flagged AvcodecVideoStop (ReadUInt64Vector vector source) as unguarded
+  in rs_service_to_render — confirmed by source reading. This is a 6th/7th variant
+  OUTSIDE the ReadUint64 source model; covered by supplementary q2-vector-access.ql
+  + q3-guard-minimal-vec.ql (E2+E3 established).
+- 'q5d: 0 alternative flow shapes (field/cast/alias). The vector-source (ReadUInt64Vector)
+  gap is a different alternative shape not modeled by q5d; covered manually via q2/q3-vector
+  queries.'
+- 'q5b: 0, q5e: 0 (no unknown composite-id consumers, no new stubs beyond scope).'
+- 'q5f: 222 sibling-coverage rows (independent name-family oracle). Mostly ReadInterfaceToken/ReadFileDescriptor
+  (scope_miss/shape_miss, false_oracle_match or shape_review_required) — different
+  Parcel APIs, not source-family siblings.'
+notes:
+- No source/sink/guard-model GAP that silently drops a current-hunt candidate. The
+  7 unguarded candidates (5 ReadUint64 + 2 ReadUInt64Vector) are fully covered by
+  Q1/Q2/Q3 + the supplementary vector queries. q5a's 84 unclassified sinks are sink-MODEL-EXPANSION
+  candidates (future profile work), not dropped current candidates. q5c's cross-case
+  false positives were resolved via Q3 variable-identity + source reading.

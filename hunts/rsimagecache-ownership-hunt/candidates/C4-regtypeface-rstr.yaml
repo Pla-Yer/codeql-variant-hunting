@@ -1,0 +1,54 @@
+candidate_id: C4-regtypeface-rstr
+seed_id: rsimagecache-clearuifirst-unguarded
+location:
+  file: modules/render_service/main/render_process/transaction/zidl/rs_service_to_render_connection_stub.cpp
+  line: 638
+  function: OnRemoteRequest
+missing_invariant: 'render_process REGISTER_TYPEFACE. NO guard. ASYMMETRY: render_server
+  side (CLI@2165) IS guarded (IsValidCallingPid). Source API: ReadUint64, variable:
+  uniqueId, sink: RegisterTypeface.'
+sink: RegisterTypeface
+source_location:
+  file: modules/render_service/main/render_process/transaction/zidl/rs_service_to_render_connection_stub.cpp
+  line: 629
+  function: OnRemoteRequest
+evidence_chain:
+  E0:
+    stage: R0
+    method: grep
+  E1:
+    stage: Q1
+    method: ast-cooccurrence
+  E2:
+    stage: Q2
+    method: localTaint
+    query: q2-local-taint.ql
+    detail: 'localTaint PROOF (asDefiningArgument source -> sink arg). 14s on none-DB.
+      P0 probe_localtaint_seed timeout was a false negative (bad query structure:
+      matches all OnRemote% functions + nested exists).'
+  E3:
+    stage: Q3
+    method: IRGuards_dominance
+    query: q3-guard.ql
+    detail: effectiveGuard = GuardCondition.controls(sinkBlock) + localTaint same-semantic-value
+      binding. not exists effectiveGuard -> UNGUARDED. 38s on none-DB.
+  E4a:
+    stage: Q4a
+    method: IPC-Parcel-boundary
+    detail: source is a Parcel read inside the OnRemoteRequest IPC stub override;
+      data parameter (index 1) is attacker-controlled cross-process MessageParcel.
+  E4b: null
+  E5: null
+evidence_limitations:
+- level: E4b
+  reason: Global path flow not attempted (Q4b optional; localTaint/local flow already
+    proven).
+- level: E5
+  reason: No runtime reproduction (CodeQL discovery must not promote to confirmed
+    per skill §6/§8).
+classification: high_confidence_static
+deduplication:
+  original_seed: false
+  known_advisory_or_fix: unresolved
+  prior_candidate: unresolved
+disposition: promoted

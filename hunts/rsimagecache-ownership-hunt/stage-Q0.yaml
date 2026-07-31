@@ -1,0 +1,13 @@
+stage: Q0
+status: complete
+method: ast-seed-anchor
+scope: seed-stub
+runtime_seconds: 22
+result_count: 1
+timeout: false
+artifacts:
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/queries/q0-seed-recall.ql
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/q0.bqrs
+- /srv/workspace/G2D-Sec/g2d-discovery-run/codeql/hunts/rsimagecache-ownership-hunt/results/q0.csv
+fallback_reason: null
+limitations: []
