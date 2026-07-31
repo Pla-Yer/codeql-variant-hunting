@@ -40,7 +40,7 @@ def test_emits_sibling_discovery_record_with_keep_provenance(tmp_path):
     t = out.read_text()
     assert "predicate siblingDiscoveryRecord(FunctionCall fc, string candidateKey, string candidateRole, string shapeId, string reasonCode)" in t
     ck = candidate_key(ROWS[0])
-    short = ck[:4]
+    short = ck[:12]
     # one disjunct per keep row, joining the row's matchesCandidate_<short>
     assert f"matchesCandidate_{short}(fc)" in t
     # the disjunct binds the keep row's full candidate_key + role + shape + reason

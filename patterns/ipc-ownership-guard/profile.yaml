@@ -87,7 +87,15 @@ sibling_discovery:
   known_canaries:
     - id: seed-source
       selector: {role: source, api_qualified_name: "OHOS::MessageParcel::ReadUint64"}
-      expected: {s1a: hit, s1b_decision: keep, reason_code: SOURCE_KEEP}
+      # expected_target_declaring_type records the REAL-DB declaring type: the
+      # seed data.ReadUint64 resolves to OHOS::Parcel::ReadUint64 (base class),
+      # NOT OHOS::MessageParcel. A future re-tightening of isParcelReadFamilyTarget
+      # to MessageParcel-only drops this seed (SOURCE_TARGET_NOT_READ_FAMILY) and
+      # keep_count silently returns to 0 -- this assertion + s1b_decision: keep
+      # make that regression loud. (Validator does not yet enforce this field;
+      # it is an audit assertion. Selector api_qualified_name stays MessageParcel
+      # so the fixture e2e canary still resolves.)
+      expected: {s1a: hit, s1b_decision: keep, reason_code: SOURCE_KEEP, expected_target_declaring_type: "OHOS::Parcel"}
     - id: seed-sink
       selector: {role: sink, api_qualified_name: "OHOS::Rosen::ClearUifirstCache"}
       expected: {s1a: hit, s1b_decision: keep, reason_code: SINK_COOCCURRENCE_CANDIDATE}

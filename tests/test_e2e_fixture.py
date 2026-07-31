@@ -83,6 +83,13 @@ def _override_canary(hunt: Path) -> None:
     for c in prof["sibling_discovery"]["known_canaries"]:
         if c.get("id") == "known-source-sibling":
             c.setdefault("selector", {})["start_line"] = KEEP_READINT32_LINE
+        # seed-source selects ReadUint64; the fixture now has TWO ReadUint64
+        # sources (data@29 keep + reply@drop) sharing the same api_qualified_name,
+        # so the bare selector over-matches the drop row. Pin to the keep line
+        # (Task-20 disambiguator pattern; production seed line differs, applied
+        # to the workspace copy only).
+        if c.get("id") == "seed-source":
+            c.setdefault("selector", {})["start_line"] = SEED_LINE
     (hunt / "profile.yaml").write_text(yaml.dump(prof, sort_keys=False))
 
 

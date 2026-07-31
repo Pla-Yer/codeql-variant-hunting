@@ -37,7 +37,7 @@ string orderedParameterTypes(Function f) {
 }
 
 string memberThisType(Function f) {
-  if f instanceof MemberFunction
+  if f instanceof MemberFunction and exists(f.(MemberFunction).getTypeOfThis())
   then result = f.(MemberFunction).getTypeOfThis().toString()
   else result = ""
 }

@@ -9,8 +9,15 @@ from sibling_csv import candidate_key
 def _esc(s: str) -> str:
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
+def _short(row: dict) -> str:
+    # 12 hex chars (16^12 ~ 2.8e14 space) -- collision-free for realistic keep
+    # set sizes; the prior 4-char suffix collided at ~608 keeps (birthday bound
+    # 608^2/2^17 ~ 2.8 expected collisions), which only surfaced once the
+    # Defect-A fix (OHOS::Parcel read-family) produced a non-empty keep set.
+    return candidate_key(row)[:12]
+
 def _clause(row: dict) -> str:
-    short = candidate_key(row)[:4]
+    short = _short(row)
     rf = _esc(row.get("relative_file", ""))
     qn = _esc(row.get("qualified_name", ""))
     pt = _esc(row.get("ordered_parameter_types", ""))
@@ -31,7 +38,7 @@ def _disjunct(row: dict) -> str:
     to the row's S1b provenance — candidate_key / role / shape_id / reason_code
     — so the Q1 query can select a callsite's provenance by joining with
     siblingDiscoveryRecord(fc, ck, role, shape, reason)."""
-    short = candidate_key(row)[:4]
+    short = _short(row)
     ck = _esc(candidate_key(row))
     role = _esc(row.get("candidate_role", ""))
     shape = _esc(row.get("shape_id", ""))
@@ -47,8 +54,8 @@ def generate(keep_rows: list[dict], out_path: Path) -> None:
     snk = [r for r in keep_rows if r.get("candidate_role") == "sink"]
     clauses = [_clause(r) for r in keep_rows]
     disjuncts = [_disjunct(r) for r in keep_rows]
-    src_refs = "  or ".join(f"matchesCandidate_{candidate_key(r)[:4]}(fc)" for r in src) or "none()"
-    snk_refs = "  or ".join(f"matchesCandidate_{candidate_key(r)[:4]}(fc)" for r in snk) or "none()"
+    src_refs = "  or ".join(f"matchesCandidate_{_short(r)}(fc)" for r in src) or "none()"
+    snk_refs = "  or ".join(f"matchesCandidate_{_short(r)}(fc)" for r in snk) or "none()"
     disj_body = " or\n".join(disjuncts) if disjuncts else "none()"
     text = "import cpp\nimport SiblingIdentity\n\n"
     text += "\n\n".join(clauses)

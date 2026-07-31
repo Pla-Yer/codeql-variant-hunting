@@ -27,29 +27,50 @@ predicate hasWritableFirstLvalueReferenceParameter(FunctionCall fc) {
   )
 }
 
-// SINK shape: uint64-width key, no calling-Pid param. type_match_reason avoids
-// conflating typedef-name with resolved name (getUnderlyingType resolves typedefs).
+// SINK shape: uint64-width key, no calling-Pid param. Three-layer type match
+// (declared name / fully-resolved unsigned integral size 8 / configured alias)
+// so a typedef-named param like NodeId resolves through the FULL typedef chain
+// (getUnspecifiedType) instead of a single getUnderlyingType step. The alias
+// layer is size=8-guarded so a NodeId=uint32_t alias does NOT hit.
+predicate isConfiguredUnsigned64Alias(Type t) {
+  t.getName() = "NodeId" and t.getSize() = 8
+}
+
+// `reason` documents which layer fired (audit). Layers are mutually exclusive
+// (each guarded by `not` the prior layers) so `reason` binds exactly once per
+// matching parameter -- keeps typeMatchReason single-valued, avoiding duplicate
+// S1a rows / I2 callsite-identity collisions.
+predicate isUnsigned64KeyParameter(Parameter p, string reason) {
+  ( p.getType().getName() = "uint64_t" and reason = "declared:uint64_t" )
+  or
+  ( not (p.getType().getName() = "uint64_t") and
+    exists(IntegralType base |
+      base = p.getUnspecifiedType() and
+      base.isUnsigned() and base.getSize() = 8) and
+    reason = "semantic:unspecified-unsigned-integral-size-8" )
+  or
+  ( not (p.getType().getName() = "uint64_t") and
+    not (exists(IntegralType base |
+      base = p.getUnspecifiedType() and
+      base.isUnsigned() and base.getSize() = 8)) and
+    isConfiguredUnsigned64Alias(p.getType()) and
+    reason = "configured-alias:" + p.getType().getName() )
+}
+
 predicate hasUint64KeyWithoutCallingPidParam(FunctionCall fc) {
   exists(Parameter p | p = fc.getTarget().getParameter(0)) and
   not exists(Parameter q |
     q = fc.getTarget().getParameter(_) and
     q.getName().matches("%alling%id%")
-  ) and (
-    fc.getTarget().getParameter(0).getType().getName() = "uint64_t" or
-    (
-      fc.getTarget().getParameter(0).getType().getUnderlyingType() instanceof IntegralType and
-      fc.getTarget().getParameter(0).getType().getUnderlyingType().(IntegralType).isUnsigned() and
-      fc.getTarget().getParameter(0).getType().getUnderlyingType().getSize() = 8
-    )
-  )
+  ) and
+  isUnsigned64KeyParameter(fc.getTarget().getParameter(0), _)
 }
 
 string typeMatchReason(FunctionCall fc) {
-  if fc.getTarget().getParameter(0).getType().getName() = "uint64_t"
-  then result = "declared:uint64_t"
-  else if fc.getTarget().getParameter(0).getType().getUnderlyingType() instanceof IntegralType
-  then result = "semantic:unsigned-integral-size-8"
-  else result = "none"
+  isUnsigned64KeyParameter(fc.getTarget().getParameter(0), result)
+  or
+  (not exists(string r | isUnsigned64KeyParameter(fc.getTarget().getParameter(0), r))
+   and result = "none")
 }
 
 // ---------- IPC entry + receiver classifiers (L1, profile-specific) ----------
@@ -65,12 +86,26 @@ predicate isIpcEntryOverride(FunctionCall fc) {
     .hasQualifiedName("OHOS", "MessageParcel")
 }
 
+// Configured Parcel read-family declaring types. Explicit type-family list
+// (NOT inheritance, NOT name-only matching): a same-name class in a foreign
+// namespace (e.g. other::Parcel) cannot match hasQualifiedName("OHOS", ...).
+// Real OpenHarmony declares the Read% APIs on base OHOS::Parcel (MessageParcel
+// inherits them), so the seed data.ReadUint64 resolves to OHOS::Parcel::ReadUint64
+// -- MessageParcel-only matching dropped the seed (Task-21 Finding A). Auditable:
+// add a base here only after confirming the real DB declares Read% APIs on it.
+predicate isConfiguredParcelReadDeclaringType(Class c) {
+  c.hasQualifiedName("OHOS", "Parcel") or
+  c.hasQualifiedName("OHOS", "MessageParcel")
+}
+
 // NOTE: ReadPositionOnlyHelper is a profile-specific known non-source exclusion.
 // Hardcoded by name; fragile by design (L1, IPC-specific). Replace with a
-// structural rule if a 3rd false positive of this shape appears.
+// structural rule if a 3rd false positive of this shape appears. (residual #4)
 predicate isParcelReadFamilyTarget(FunctionCall fc) {
-  fc.getTarget().hasDeclaringType() and
-  fc.getTarget().getDeclaringType().hasQualifiedName("OHOS", "MessageParcel") and
+  exists(Class declaringType |
+    declaringType = fc.getTarget().getDeclaringType() and
+    isConfiguredParcelReadDeclaringType(declaringType)
+  ) and
   fc.getTarget().getName().matches("Read%") and
   not fc.getTarget().getName() = "ReadPositionOnlyHelper"
 }
