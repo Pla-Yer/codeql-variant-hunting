@@ -149,3 +149,65 @@ class TestCaseContract:
             bridge_required=True,
         )
         assert case.safe_contrasts == []
+
+
+from forge.schemas.hypothesis import (
+    Hypothesis,
+    HypothesisState,
+    ToolEscalationStep,
+)
+
+
+class TestHypothesis:
+    def test_minimal_hypothesis(self):
+        h = Hypothesis(
+            id="H1",
+            claim="PID-embedded ID not bound to caller before resource effect.",
+            relation_to_seed=RelationToSeed.DIRECT,
+            shared_invariant="Cross-process identity driven resource effects must verify PID == caller.",
+            positive_anchors=["seed"],
+            safe_contrasts=["SafeHandler"],
+            minimum_evidence=[EvidenceClass.L1, EvidenceClass.L3],
+            falsified_if=["all entry points have valid binding"],
+            bridge_required=True,
+            tool_escalation=[
+                ToolEscalationStep(stage="recall", tools=["rg"]),
+                ToolEscalationStep(stage="structure", tools=["codeql.ast"]),
+            ],
+        )
+        assert h.id == "H1"
+        assert h.state == HypothesisState.FORMING
+        assert set(h.minimum_evidence) == {EvidenceClass.L1, EvidenceClass.L3}
+
+    def test_minimum_evidence_is_set_semantics(self):
+        """Spec §4.3 — minimum_evidence is a SET, order-independent."""
+        h = Hypothesis(
+            id="H2",
+            claim="upstream authorized",
+            relation_to_seed=RelationToSeed.DERIVED,
+            shared_invariant="same",
+            positive_anchors=[],
+            safe_contrasts=[],
+            minimum_evidence=[EvidenceClass.L3, EvidenceClass.L1],  # reversed order
+            falsified_if=["no auth anywhere"],
+            bridge_required=True,
+            tool_escalation=[],
+        )
+        assert EvidenceClass.L1 in h.minimum_evidence
+        assert EvidenceClass.L3 in h.minimum_evidence
+
+    def test_no_falsified_if_rejected(self):
+        """Spec §3.2 rule 1: every hypothesis needs ≥1 falsified_if condition."""
+        with pytest.raises(ValidationError):
+            Hypothesis(
+                id="H3",
+                claim="unfalsifiable",
+                relation_to_seed=RelationToSeed.EXPLORATORY,
+                shared_invariant="unknown",
+                positive_anchors=[],
+                safe_contrasts=[],
+                minimum_evidence=[EvidenceClass.L1],
+                falsified_if=[],  # empty — must be rejected
+                bridge_required=True,
+                tool_escalation=[],
+            )
