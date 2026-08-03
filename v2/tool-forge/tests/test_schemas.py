@@ -211,3 +211,50 @@ class TestHypothesis:
                 bridge_required=True,
                 tool_escalation=[],
             )
+
+
+from forge.schemas.candidate import (
+    Candidate,
+    CandidateState,
+    Disposition,
+)
+
+
+class TestCandidate:
+    def test_minimal_candidate(self):
+        c = Candidate(
+            candidate_id="C-001",
+            hypothesis_ref="H1",
+            location="src/variant.c:77",
+            evidence_profile=[EvidenceClass.L0, EvidenceClass.L1],
+            state=CandidateState.EXPLORATORY,
+            disposition=Disposition.UNRESOLVED,
+        )
+        assert c.state == CandidateState.EXPLORATORY
+        assert EvidenceClass.L0 in c.evidence_profile
+
+    def test_profile_is_list_not_scalar(self):
+        """Spec §4.3 — evidence_profile is a SET, never highest_level."""
+        with pytest.raises(ValidationError):
+            Candidate(
+                candidate_id="C-002",
+                hypothesis_ref="H1",
+                location="x.c:1",
+                evidence_profile=[EvidenceClass.L0],
+                state=CandidateState.EXPLORATORY,
+                disposition=Disposition.UNRESOLVED,
+                highest_level="L0",  # type: ignore — must be rejected
+            )
+
+    def test_has_required_evidence_set(self):
+        """Spec §4.3 — promotion uses 'required set satisfied', not level >= Lx."""
+        c = Candidate(
+            candidate_id="C-003",
+            hypothesis_ref="H1",
+            location="x.c:1",
+            evidence_profile=[EvidenceClass.L1, EvidenceClass.L3],
+            state=CandidateState.STATIC_CANDIDATE,
+            disposition=Disposition.SUPPORTED_STATIC,
+        )
+        required = {EvidenceClass.L1, EvidenceClass.L3}
+        assert required.issubset(set(c.evidence_profile))
