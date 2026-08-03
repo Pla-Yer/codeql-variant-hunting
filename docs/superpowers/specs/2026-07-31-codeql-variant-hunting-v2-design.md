@@ -40,25 +40,30 @@
 
 ## 2. 三锚语义模型
 
-### 2.1 形式定义
+### 2.1 指导原则与形式定义
+
+**指导原则**：漏洞核心是"敏感操作缺少约束"。操作是危害锚（做了什么有害的事），值语义限定 key 性质（这个 key 是不是跨进程 identity），授权是缺失的控制（有没有 caller 权限校验）。故**搜索序为 B→A→C**：先用资源操作效果召回少量敏感操作（搜索入口），再判其 key 是否 pid-embedded identity，最后判授权。
+
+三锚语义定义（按搜索序）：
 
 ```
-锚A：Identifier Semantic — 该值属于 pid-embedded uniqueId 语义族
-锚B：Resource Effect    — 该值作为 key/object-id 流入同类资源状态修改操作
-锚C：Authority Check    — 同一值的 PID 成分与调用者 principal 建立授权关系，
-                          且授权成功条件有效控制该资源操作
+锚B：Resource Effect    — 该操作对共享资源执行状态修改（invalidate/delete/...），
+                          按 effect 召回同类兄弟操作。  ← 搜索入口/危害锚
+锚A：Identifier Semantic — 该操作的 key 是 pid-embedded uniqueId（跨进程 identity）。  ← key 限定
+锚C：Authority Check    — 同一 key 的 PID 成分与 caller principal 建立授权关系，
+                          且授权成功条件有效控制该操作。  ← 缺失的控制
 ```
 
-变体条件：
+变体条件（逻辑 AND 对称，但搜索驱动序为 B→A→C）：
 ```
-A(value) ∧ B(operation, value) ∧ IPCReachable(operation) ∧ ¬EffectiveC(value, operation)
+B(operation) ∧ A(key, operation) ∧ IPCReachable(key) ∧ ¬EffectiveC(key, operation)
 ```
 
-### 2.2 三锚各自从种子提取 + 向仓库扩展
+### 2.2 三锚各自从种子提取 + 向仓库扩展（按搜索序）
 
-- **锚A**：从种子提取"值是什么语义"（pid-embedded：bitshift encoding / extractor call / compose call / field roundtrip / param-return summary / getter-setter chain / parcel field）→ 扩展仓库里哪些值是 pid-embedded。
-- **锚B**：从种子 sink 提取"资源操作效果"（effect=invalidate_or_delete / kind=cache_entry / key_pos / mutates_shared_state）→ 按效果召回兄弟资源操作（同容器 erase/remove/clear、同底层删除原语、同资源管理器字段、同 dispatcher 其他资源命令、同类 key 查找修改）。
-- **锚C**：**独立第三锚**。从**种子的对等安全案例 / 守卫族定义**提取"调用者授权检查形式"（extractor + validator + principal + failure-action + control structure）→ 扩展仓库里哪些检查属同族授权检查、控制哪些资源操作、检查 subject 是否与 sink 用的 ID 相同。
+- **锚B（搜索入口）**：从种子 sink 提取"资源操作效果"（effect=invalidate_or_delete / kind=cache_entry / key_pos / mutates_shared_state）→ 按效果召回兄弟资源操作（同容器 erase/remove/clear、同底层删除原语、同资源管理器字段、同 dispatcher 其他资源命令、同类 key 查找修改）。**这是变体搜索的第一步**——先圈定少量敏感操作集，而非从海量 uint64 值出发。
+- **锚A（key 限定）**：从种子提取"值是什么语义"（pid-embedded：bitshift encoding / extractor call / compose call / field roundtrip / param-return summary / getter-setter chain / parcel field）→ 对每个 B 操作的 key 反向判定是否 pid-embedded identity。
+- **锚C（缺失控制）**：**独立第三锚**。从**种子的对等安全案例 / 守卫族定义**提取"调用者授权检查形式"（extractor + validator + principal + failure-action + control structure）→ 扩展仓库里哪些检查属同族授权检查、控制哪些资源操作、检查 subject 是否与 sink 用的 key 相同。
 
 **关键术语修正**：锚C 只扩展"有效 guard 实例和 guard 形式"，**不能独立扩展"缺失点"**。"缺失"不是可直接召回的代码事实，而是集合差：
 ```
@@ -77,9 +82,19 @@ CodeQL 标准 barrier guard 模型描述"某函数检查某输入、返回何值
 
 ## 3. 算子库（先验审查的 CodeQL 模板）
 
-agent 在 IR 里只能**引用算子名 + 供参**。算子按三锚分类：
+agent 在 IR 里只能**引用算子名 + 供参**。算子按三锚分类（搜索序 B→A→C）：
 
-### 锚A 算子（产出 isPidEmbeddedId 的 disjunct）
+### 锚B 算子（搜索入口：产出 isResourceMutation + sibling 召回）
+| 算子 | IR 参数 | 模板要义 |
+|---|---|---|
+| `resource_effect_classifier` | `effect, kind, key_pos, mutates_shared_state` | 从种子 sink 归纳效果 |
+| `same_container_mutation_witness` | `container_expr` | 同 cache/map 的 erase/remove/clear |
+| `same_delete_primitive_witness` | `primitive` | 同底层删除原语 |
+| `same_resource_manager_field_witness` | `field` | 修改同资源管理器字段 |
+| `same_dispatcher_witness` | `dispatcher` | 同 dispatcher 其他资源命令 |
+| `same_key_lookup_mutation_witness` | `key_kind` | 同类 key 查找+修改共享资源 |
+
+### 锚A 算子（key 限定：产出 isPidEmbeddedId 的 disjunct）
 | 算子 | IR 参数 | CodeQL 模板要义 |
 |---|---|---|
 | `bitshift_encoding_witness` | `shift_bits` | `id >> 32` / `(pid<<32)\|local` 构造 |
@@ -91,16 +106,6 @@ agent 在 IR 里只能**引用算子名 + 供参**。算子按三锚分类：
 | `param_return_summary_witness` | — | 经函数参数/返回值摘要传递 |
 | `getter_setter_chain_witness` | `object_id_field` | 同对象 ID getter/setter/constructor 链 |
 | `parcel_field_witness` | `field` | 同一协议/IPC parcel 字段 |
-
-### 锚B 算子（产出 isResourceMutation + sibling 召回）
-| 算子 | IR 参数 | 模板要义 |
-|---|---|---|
-| `resource_effect_classifier` | `effect, kind, key_pos, mutates_shared_state` | 从种子 sink 归纳效果 |
-| `same_container_mutation_witness` | `container_expr` | 同 cache/map 的 erase/remove/clear |
-| `same_delete_primitive_witness` | `primitive` | 同底层删除原语 |
-| `same_resource_manager_field_witness` | `field` | 修改同资源管理器字段 |
-| `same_dispatcher_witness` | `dispatcher` | 同 dispatcher 其他资源命令 |
-| `same_key_lookup_mutation_witness` | `key_kind` | 同类 key 查找+修改共享资源 |
 
 ### 锚C 算子（产出 effectiveAuthorityCheck 关系）
 | 算子 | IR 参数 | 模板要义 |
@@ -192,10 +197,10 @@ grep 能支撑：命名约定/注释/宏定义/dispatcher 表/同类函数/CodeQ
    生成查询在预算内运行。
    对无守卫种子：A/B 回放漏洞种子，C 回放对等安全案例；最终查询报告种子、不报告对等安全案例。
 
-6. semantic-variant-search  （协议层塌缩，内部 3 子步）
-   6a anchor-expand   — 独立扩展 A/B/C 三锚 inventory
-   6b A→B flow        — 查 A(value)→B(operation,value) 数据流
-   6c effective-authority-subtraction — 对每个 A→B 候选做 EffectiveC(value,operation) 减法（sink-relative 关系验证，非节点 barrier）
+6. semantic-variant-search  （协议层塌缩，内部 3 子步，B 驱动）
+   6a B-expand        — 按资源效果召回敏感操作（搜索入口/危害锚，先圈定少量敏感操作集）
+   6b A-qualify        — 对每个 B 操作，反向追溯其 key：是否 pid-embedded identity（A）且来自攻击者可控源（IPC 可达）
+   6c C-subtract       — 对每个 B+A 候选做 EffectiveC(key, operation) 减法（sink-relative 关系验证，非节点 barrier）
 
 7. candidate-proof  （能力驱动，非硬绑 localTaint+IRGuards）
    E2 值流证明：preferred global path；fallback localFlow/localExprFlow/registered summary/AST def-use；unavailable→unknown
@@ -254,5 +259,5 @@ grep 能支撑：命名约定/注释/宏定义/dispatcher 表/同类函数/CodeQ
 1. 算子库初版覆盖度：锚A 9 类证据、锚B 6 类召回、锚C 3 类——哪些先实现？
 2. IR schema 的 JSON Schema 约束 + 编译器错误信息。
 3. Q0 反事实构造：对等安全案例如何自动选取（种子的同函数有守卫 case 块）？
-4. 6b A→B 用 global DataFlow 还是 localTaint（按 capabilities.yaml 选）。
+4. 6b A-qualify 用 backward（B key→A 源）还是 forward（A→B）数据流，global 还是 local（按 capabilities.yaml 选）。
 5. agent-induce 的 prompt 工程：如何让 agent 产受约束 IR 而非自由文本。
