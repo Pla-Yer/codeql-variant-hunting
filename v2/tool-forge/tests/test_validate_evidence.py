@@ -72,7 +72,22 @@ def test_validate_fails_when_no_evidence(tmp_path):
 def test_validate_fails_when_result_unknown(tmp_path):
     """Spec §6.5 — result_count='unknown' means experiment didn't complete."""
     hunt = _setup_hunt(tmp_path)
-    # Write a run record with result_count=unknown but no evidence
+    # Write a valid evidence file so validation reaches the result_count check
+    # (otherwise it returns early with "no evidence file" and never exercises
+    # the result_count guard — a false-positive test).
+    evidence_dir = hunt / "raw-evidence"
+    evidence_dir.mkdir(exist_ok=True)
+    record = {
+        "record_id": "EV-H1-000",
+        "evidence_class": "L0",
+        "tool": "rg",
+        "claim_ref": "H1",
+        "fact_kind": "text_match",
+        "location": "src/seed.c:4",
+        "raw": {},
+    }
+    (evidence_dir / "H1.jsonl").write_text(json.dumps(record) + "\n")
+    # Write a run record with result_count=unknown
     runs_dir = hunt / "runs"
     runs_dir.mkdir(exist_ok=True)
     import yaml
@@ -83,3 +98,7 @@ def test_validate_fails_when_result_unknown(tmp_path):
 
     result = validate_evidence(hunt, "H1")
     assert result["key_a_passed"] is False
+    reason = result.get("reason", "").lower()
+    assert "result_count" in reason or "unknown" in reason, (
+        f"reason should mention result_count/unknown, got: {result.get('reason')!r}"
+    )
