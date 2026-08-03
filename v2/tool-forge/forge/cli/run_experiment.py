@@ -16,11 +16,9 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
+from forge.adapters import get_adapter
 from forge.adapters.base import Budget
-from forge.adapters.rg.adapter import RgAdapter
 from forge.schemas.hypothesis import Hypothesis
-
-_ADAPTERS = {"rg": RgAdapter}
 
 
 def run_experiment(
@@ -44,11 +42,11 @@ def run_experiment(
         sys.exit(1)
 
     # Route to adapter
-    adapter_cls = _ADAPTERS.get(tool_name)
-    if adapter_cls is None:
-        print(f"Unknown tool: {tool_name}. Available: {list(_ADAPTERS)}", file=sys.stderr)
+    try:
+        adapter = get_adapter(tool_name)
+    except KeyError as e:
+        print(str(e), file=sys.stderr)
         sys.exit(1)
-    adapter = adapter_cls()
 
     # Execute
     budget = Budget(timeout_sec=timeout_sec)

@@ -99,8 +99,13 @@ class TestRgAdapter:
         assert all(r.tool == "rg" for r in records)
         assert all(r.claim_ref == "H1" for r in records)
 
-    def test_verify_positive_anchor_hit(self):
-        """Spec §7.1 Key A — positive anchors must be hit."""
+    def test_verify_returns_true_when_records_exist(self):
+        """Spec §7.1 Key A — verify() returns True when records are non-empty.
+
+        Note: this does NOT verify positive anchors are actually hit — verify()
+        currently returns True for any non-empty record set. Real anchor
+        verification is deferred to Key B (semantic) in Plan 3.
+        """
         adapter = RgAdapter()
         h = Hypothesis(
             id="H1",

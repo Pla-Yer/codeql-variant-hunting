@@ -17,8 +17,9 @@ import sys
 from pathlib import Path
 
 import yaml
+from pydantic import ValidationError
 
-from forge.adapters.rg.adapter import RgAdapter
+from forge.adapters import get_adapter
 from forge.schemas.evidence import EvidenceRecord
 from forge.schemas.hypothesis import Hypothesis
 
@@ -33,7 +34,10 @@ def validate_evidence(hunt_dir: Path, hypothesis_id: str) -> dict:
     if not h_path.exists():
         return {"key_a_passed": False, "reason": f"hypothesis file not found: {h_path}"}
     h_data = yaml.safe_load(h_path.read_text())
-    hypothesis = Hypothesis(**h_data)
+    try:
+        hypothesis = Hypothesis(**h_data)
+    except ValidationError as e:
+        return {"key_a_passed": False, "reason": f"hypothesis validation failed: {e}"}
 
     # Load evidence records
     evidence_file = hunt_dir / "raw-evidence" / f"{hypothesis_id}.jsonl"
@@ -48,12 +52,14 @@ def validate_evidence(hunt_dir: Path, hypothesis_id: str) -> dict:
 
     # Check run records for result_count != unknown
     runs_dir = hunt_dir / "runs"
+    run_data: dict = {}
     result_count = None
     timed_out = False
     if runs_dir.is_dir():
         for run_file in sorted(runs_dir.glob("run-*.yaml")):
-            run_data = yaml.safe_load(run_file.read_text())
-            if run_data.get("hypothesis_id") == hypothesis_id:
+            candidate = yaml.safe_load(run_file.read_text())
+            if candidate.get("hypothesis_id") == hypothesis_id:
+                run_data = candidate
                 result_count = run_data.get("result_count")
                 timed_out = run_data.get("timed_out", False)
                 break
@@ -66,8 +72,17 @@ def validate_evidence(hunt_dir: Path, hypothesis_id: str) -> dict:
             "result_count": result_count,
         }
 
+    # Key A: command must be present for replay (spec §7.1)
+    if not run_data.get("command"):
+        return {
+            "key_a_passed": False,
+            "reason": "run record missing 'command' — not reproducible (spec §7.1)",
+            "evidence_count": len(records),
+            "result_count": result_count,
+        }
+
     # Key A: adapter.verify (positive anchors hit, safe contrasts not hit)
-    adapter = RgAdapter()
+    adapter = get_adapter(run_data.get("tool") or "rg")
     verify_passed = adapter.verify(
         records,
         positive_anchors=hypothesis.positive_anchors,
