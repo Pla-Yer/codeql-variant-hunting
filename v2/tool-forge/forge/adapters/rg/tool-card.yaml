@@ -1,0 +1,11 @@
+tool: rg
+version_source: live
+evidence_classes: [L0]
+preconditions:
+  - rg_on_path
+known_gaps:
+  - cannot_prove_data_flow
+  - cannot_prove_control_dependency
+  - cannot_prove_resource_mutation
+fallbacks:
+  - manual_source_bridge

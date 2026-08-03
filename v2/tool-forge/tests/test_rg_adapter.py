@@ -1,8 +1,16 @@
 """Tests for the adapter protocol and rg adapter."""
+from pathlib import Path
+
 import pytest
 
 from forge.adapters.base import AdapterProtocol, Budget, ExperimentResult
+from forge.adapters.rg.adapter import RgAdapter
+from forge.schemas.case import RelationToSeed
 from forge.schemas.evidence import EvidenceClass
+from forge.schemas.hypothesis import Hypothesis, ToolEscalationStep
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "sample-code"
 
 
 class TestBudget:
@@ -38,3 +46,89 @@ class TestExperimentResult:
             timed_out=False,
         )
         assert r.result_count == 0
+
+
+class TestRgAdapter:
+    def test_discover(self):
+        adapter = RgAdapter()
+        card = adapter.discover()
+        assert card.tool == "rg"
+        assert EvidenceClass.L0 in card.evidence_classes
+
+    def test_probe(self):
+        adapter = RgAdapter()
+        card = adapter.probe(FIXTURES)
+        assert card.tool == "rg"
+
+    def test_execute_finds_seed_pattern(self):
+        adapter = RgAdapter()
+        h = Hypothesis(
+            id="H1",
+            claim="ClearUifirstCache called without PID binding",
+            relation_to_seed=RelationToSeed.DIRECT,
+            shared_invariant="test",
+            positive_anchors=["seed"],
+            safe_contrasts=["SafeHandler"],
+            minimum_evidence=[EvidenceClass.L0],
+            falsified_if=["no ClearUifirstCache calls"],
+            bridge_required=True,
+            tool_escalation=[ToolEscalationStep(stage="recall", tools=["rg"])],
+        )
+        result = adapter.execute(h, FIXTURES, Budget(timeout_sec=30))
+        assert result.exit_code == 0
+        assert result.result_count != "unknown"
+
+    def test_normalize_produces_evidence_records(self):
+        adapter = RgAdapter()
+        h = Hypothesis(
+            id="H1",
+            claim="ClearUifirstCache called without PID binding",
+            relation_to_seed=RelationToSeed.DIRECT,
+            shared_invariant="test",
+            positive_anchors=["seed"],
+            safe_contrasts=["SafeHandler"],
+            minimum_evidence=[EvidenceClass.L0],
+            falsified_if=["no ClearUifirstCache calls"],
+            bridge_required=True,
+            tool_escalation=[ToolEscalationStep(stage="recall", tools=["rg"])],
+        )
+        result = adapter.execute(h, FIXTURES, Budget(timeout_sec=30))
+        records = adapter.normalize("H1", result)
+        assert len(records) > 0
+        assert all(r.evidence_class == EvidenceClass.L0 for r in records)
+        assert all(r.tool == "rg" for r in records)
+        assert all(r.claim_ref == "H1" for r in records)
+
+    def test_verify_positive_anchor_hit(self):
+        """Spec §7.1 Key A — positive anchors must be hit."""
+        adapter = RgAdapter()
+        h = Hypothesis(
+            id="H1",
+            claim="ClearUifirstCache called without PID binding",
+            relation_to_seed=RelationToSeed.DIRECT,
+            shared_invariant="test",
+            positive_anchors=["seed"],
+            safe_contrasts=["SafeHandler"],
+            minimum_evidence=[EvidenceClass.L0],
+            falsified_if=["no ClearUifirstCache calls"],
+            bridge_required=True,
+            tool_escalation=[ToolEscalationStep(stage="recall", tools=["rg"])],
+        )
+        result = adapter.execute(h, FIXTURES, Budget(timeout_sec=30))
+        records = adapter.normalize("H1", result)
+        # seed.c has ClearUifirstCache — positive anchor "seed" is hit
+        passed = adapter.verify(records, positive_anchors=["seed"], safe_contrasts=[])
+        assert passed is True
+
+    def test_fallback(self):
+        adapter = RgAdapter()
+        fb = adapter.fallback(
+            hypothesis=Hypothesis(
+                id="H1", claim="x", relation_to_seed=RelationToSeed.DIRECT,
+                shared_invariant="x", positive_anchors=[], safe_contrasts=[],
+                minimum_evidence=[EvidenceClass.L0], falsified_if=["x"],
+                bridge_required=True, tool_escalation=[],
+            ),
+            failure="rg_not_found",
+        )
+        assert "manual_source_bridge" in fb
