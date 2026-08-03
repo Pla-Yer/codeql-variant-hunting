@@ -62,3 +62,39 @@ class TestEvidenceRecord:
                 # missing evidence_class, tool, claim_ref, fact_kind, location
                 raw={},
             )
+
+
+from forge.schemas.tool_card import ToolCard, ProbeResult
+
+
+class TestToolCard:
+    def test_minimal_card(self):
+        card = ToolCard(
+            tool="rg",
+            version_source="live",
+            evidence_classes=[EvidenceClass.L0],
+            preconditions=["rg_on_path"],
+            known_gaps=["cannot_prove_data_flow"],
+            fallbacks=["manual_source_bridge"],
+        )
+        assert card.tool == "rg"
+        assert EvidenceClass.L0 in card.evidence_classes
+
+    def test_probe_result(self):
+        probe = ProbeResult(
+            capability="ast_identity",
+            status="pass",
+        )
+        assert probe.status == "pass"
+
+    def test_extra_fields_rejected(self):
+        with pytest.raises(ValidationError):
+            ToolCard(
+                tool="rg",
+                version_source="live",
+                evidence_classes=[EvidenceClass.L0],
+                preconditions=[],
+                known_gaps=[],
+                fallbacks=[],
+                bogus_field=True,  # type: ignore
+            )
