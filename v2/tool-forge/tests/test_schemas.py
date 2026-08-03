@@ -98,3 +98,54 @@ class TestToolCard:
                 fallbacks=[],
                 bogus_field=True,  # type: ignore
             )
+
+
+from forge.schemas.case import (
+    CaseContract,
+    PositiveAnchor,
+    RelationToSeed,
+    SafeContrast,
+    SeedRef,
+)
+
+
+class TestCaseContract:
+    def test_minimal_case(self):
+        case = CaseContract(
+            case_id="rsimagecache-pid-binding-2026",
+            seed=SeedRef(
+                location="src/seed.c",
+                function="OnRemoteRequest",
+                line_from_db=42,
+                root_safety_semantic="IPC caller's uniqueId embeds PID; resource effect not bound to real caller.",
+            ),
+            relation_to_seed=RelationToSeed.DIRECT,
+            shared_invariant="Cross-process identity driven resource effects must verify PID == caller.",
+            positive_anchors=[
+                PositiveAnchor(function="OnRemoteRequest", line_from_db=42, why_anchor="seed itself"),
+            ],
+            safe_contrasts=[
+                SafeContrast(function="SafeHandler", why_safe="has IsValidCallingPid guard", evidence_anchor="EV-101"),
+            ],
+            bridge_required=True,
+        )
+        assert case.case_id == "rsimagecache-pid-binding-2026"
+        assert case.relation_to_seed == RelationToSeed.DIRECT
+        assert len(case.safe_contrasts) == 1
+
+    def test_empty_safe_contrasts_allowed_but_flagged(self):
+        """Spec §3.2 rule 2: empty safe_contrasts means hypothesis stays exploratory.
+        The schema allows it; the validator (Task 11) enforces the constraint."""
+        case = CaseContract(
+            case_id="exploratory-only",
+            seed=SeedRef(
+                location="x.c", function="f", line_from_db=1,
+                root_safety_semantic="exploratory",
+            ),
+            relation_to_seed=RelationToSeed.EXPLORATORY,
+            shared_invariant="unknown",
+            positive_anchors=[],
+            safe_contrasts=[],
+            bridge_required=True,
+        )
+        assert case.safe_contrasts == []
