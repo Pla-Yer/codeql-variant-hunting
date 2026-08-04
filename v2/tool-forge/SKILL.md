@@ -1,242 +1,226 @@
 ---
 name: forge
-description: >
-  FORGE (Agent 工具铸剑框架) — 控制结论的证据等级，不控制工具调用。
-  用于从已知漏洞种子出发的变体分析。每条结论需要什么证据、哪种工具能产生
-  这种证据、工具结果怎样验收、失败后如何降级。框架固定证据合同与验收门槛，
-  Agent 决定假设、工具与查询。
+description: Use when finding sibling/variant vulnerabilities from a known C/C++ vulnerability (CVE, internal bug, fix commit) — a confirmed issue must exist as the semantic seed. Also use when you have a seed and a codebase and need to systematically search for same-semantic variants across multiple dimensions (sink, source, path, guard, boundary).
 ---
 
-# FORGE — Agent 工具铸剑框架
+# FORGE — Variant Hunt
 
-## 什么时候用
+## Overview
 
-你有一个**已确认的漏洞、bug 或补丁**（CVE、内部 bug、fix commit），想找同语义的变体。
+Variant vulnerability = same vulnerability semantics, different in at least one dimension. No single tool covers all dimensions. Search orthogonally: 5 dimensions × right tool per dimension × cross-validate × blind-spot scan.
 
-**不用**：没有已知种子（用通用安全审查）、非漏洞模式（用代码审查）、想自动化跑固定查询流水线。
+**Core principle:** 用便宜工具形成地图，用结构工具验证关系，用运行时工具证明效果。
 
-## 核心原则
+## When to Use
 
-> FORGE 规定如何提出主张、需要什么证据以及何时可以接受；适配器负责让 Agent 驾驭具体工具；任何单一工具都不能替代语义判断。
+- You have a **confirmed vulnerability** (CVE, bug, fix commit) as a semantic seed
+- You have a **codebase** to search for same-semantic variants
+- You need **systematic coverage** — not just "grep and hope"
 
-框架**固定**的（agent 不能改）：
-- 证据等级合同 L0–L5
-- 假设必须有可证伪条件
-- 候选状态不得超过机械证据上限
-- 安全对照必须显式处置
+**When NOT to use:**
+- No known seed (use general security review)
+- Style issues or non-vulnerability patterns
+- Single-file audit without cross-file variant search
 
-框架**不固定**的（agent 决定）：
-- 种子的根安全语义
-- 本案例有哪些搜索方向、形成几条假设
-- 是否需要 CodeQL；使用 AST、调用图还是数据流
-- 具体查询如何编写
-- 工具失败后的替代方案
+## Step 0: Seed Analysis (5 min)
 
-## 工作流
+Extract the vulnerability four-tuple from the seed:
 
 ```
-种子
-→ 1. 写 case.yaml（语义合同）
-→ 2. 写 hypothesis-*.yaml（可证伪假设，每条声明最低证据集合）
-→ 3. 按假设选工具跑实验（rg / codeql / runtime）
-→ 4. 写 raw-evidence/*.jsonl（证据记录）
-→ 5. 跑 python validate.py <hunt-dir>（强检查）
-→ 6. 不通过 → 回去补证据或降级状态
-→ 7. 写 candidate-*.yaml（候选，引用证据记录）
-→ 8. 再跑 validate.py
-→ 9. 通过 → 交付候选（Key B 独立复核仍需做）
+V_seed = (Source, Sink, Guard, Path)
 ```
 
-## 四个堵截点
+| Element | What to extract | PID/uniqueId example |
+|---------|-----------------|---------------------|
+| **Source** | Attacker-controlled data entry (IPC Parcel, file, network) | `UnmarshallingPidPlusId` (Parcel uint64) |
+| **Sink** | Dangerous operation (cache mutator, resource release, privilege op) | `RSImageCache::*` (uint64 key, no pid check) |
+| **Guard** | Should exist but may be missing | `IsValidCallingPid(ExtractPid(id), callingPid)` |
+| **Path** | Source → Sink route (direct, command, callback, destructor) | IPC Parcel → Unmarshalling → RSImageCache mutator |
 
-这些是 **schema 强制**的——agent 无法绕过，pydantic 在验证时就拒绝。
+Then derive 5 search dimensions:
 
-### 堵截点 1：假设必须有可证伪条件
+| Dimension | What to search | From seed |
+|-----------|---------------|-----------|
+| **Sink** | Same-pattern sinks (same container, same primitive, same manager field, same dispatcher) | Sink's verb + parameter type + class pattern |
+| **Source** | All attacker-controlled uint64 entry points | Source function + sibling Parcel readers |
+| **Guard** | All IPC cases that read uint64 — which have guard, which don't | Guard function name + where it should be |
+| **Path** | All route types from source to sink (not just the obvious one) | Seed's path + alternative paths |
+| **Boundary** | All IPC stub files — which boundaries are checked | Seed's stub + sibling stubs |
 
-`hypothesis-*.yaml` 的 `falsified_if` 不能为空，不能填 `TBD`/`N/A`/`TODO`/`unknown` 等占位符。
+Write `case.yaml` with the four-tuple + `safe_contrasts` (peer-safe cases with guard). **safe_contrasts must be explicitly disposed** — `provided` with evidence, or `unavailable` with reason + search evidence. Empty array is rejected by schema.
 
-```yaml
-falsified_if:
-  - 所有相关入口在调用链上均存在有效 PID 绑定  # ✅ 可观察的条件
-  # - TBD                                                   # ❌ 被拒绝
-  # - N/A                                                   # ❌ 被拒绝
+## Step 1: Five-Dimension Parallel Search
+
+**Critical insight from baseline experiments:** Each tool has **structural blind spots** — not accidental, but inherent to its cognitive architecture. Match tools to dimensions:
+
+| Dimension | Right tool | Why | Wrong tool + failure |
+|-----------|-----------|-----|---------------------|
+| **Sink** | CodeQL (mutator verb + uint64 param + Instance() pattern) | Can match semantic patterns across classes | grep — can only search known class names, can't enumerate by pattern |
+| **Source** | CodeQL (UnmarshallingPidPlusId / ReadUint64 call enumeration) | Can enumerate all call sites | grep — too many false positives on function name |
+| **Guard** | **grep** (per-case text comparison: does this case block have IsValidCallingPid?) | Text comparison is grep's strength | CodeQL — `not exists` on case-block level is structurally unresolvable, returns 0 hits |
+| **Path** | codegraph + CodeQL DataFlow (call chain tracing) | Can follow cross-function paths | grep — can't trace call graph |
+| **Boundary** | grep (IPC stub file enumeration: all `*stub*.cpp` OnRemoteRequest) | File enumeration + text scan | — |
+
+**Key query templates:**
+
+```ql
+// Sink: mutator + uint64 + Instance() + no guard
+from FunctionCall fc, Function g, Parameter p, Class c
+where fc.getTarget() = g and g.getName().matches("release|erase|clear|remove|discard|unregister") and
+  p = g.getParameter(0) and p.getType().getName() in ["uint64_t","uint64","NodeId"] and
+  c = g.getDeclaringType() and exists(c.getMember("Instance")) and
+  not exists(Function guard | guard.getEnclosingFunction() = fc.getEnclosingFunction() and guard.calls(IsValidCallingPid))
+select c, g, fc.getLocation().getFile().getAbsolutePath(), fc.getLocation().getStartLine()
+
+// Sink: GETTER (must query independently — baseline runs missed getter paths)
+from FunctionCall fc, Function g, Parameter p, Class c
+where fc.getTarget() = g and g.getName().matches("get|has|find|lookup") and
+  p = g.getParameter(0) and p.getType().getName() in ["uint64_t","uint64","NodeId"] and
+  c = g.getDeclaringType() and exists(c.getMember("Instance"))
+select c, g, fc.getLocation().getFile().getAbsolutePath(), fc.getLocation().getStartLine()
 ```
-
-**但"它是否真的能证伪假设"仍由 Key B 语义复核**——schema 只检查形式。
-
-### 堵截点 2：证据是引用集合，不是声明分数
-
-候选的 `evidence_refs` 引用真实 EvidenceRecord ID。`evidence_profile` 是 validate.py 从引用派生的，agent 不能手写。
-
-```yaml
-# candidate-*.yaml — 正确
-evidence_refs: [EV-H1-R3-001, EV-H1-RUNTIME-001]
-
-# ❌ 被拒绝 — extra="forbid"
-evidence_profile: [L5]
-highest_level: L5
-confidence_score: 0.95
-```
-
-EvidenceRecord 有 `supports` 字段，声明这条证据支持什么（`missing_enforcement`/`attacker_influence`/`security_consequence`/`runtime_effect`）。`runtime_effect` 要求 `evidence_class=L5`——这是唯一的 class→supports 机械检查，其余由 Key B 判断。
-
-EvidenceRecord 可有 `artifact`（path + sha256），validate.py 检查文件存在性和 hash。
-
-### 堵截点 3：候选状态不得超过机械证据上限
-
-validate.py 检查候选**当前状态**是否自洽，**不检查**是否按顺序经历了每个历史状态。
-
-| 状态 | 机械条件（全部必须满足） |
-|------|----------------------|
-| `exploratory` | ≥1 有效 evidence ref |
-| `static_candidate` | 上述 + evidence supports 含 `missing_enforcement` + `semantic_bridge` ∈ {proven, not_required} + 如果 not_required 则 relation_to_seed=direct |
-| `security_relevant` | 上述 + evidence 分别 supports `attacker_influence` 和 `security_consequence` |
-| `confirmed` | 上述 + L5 evidence supports `runtime_effect` + `runtime_provenance`（source_revision + environment + replay_artifact_ref） |
-
-验证器报错示例：
-```
-C-001 声明为 confirmed，但缺少：
-- L5 evidence in profile (derived: [L3])
-- evidence supporting 'runtime_effect'
-- runtime_provenance
-请补充证据或将状态降级。
-```
-
-### 堵截点 4：安全对照必须显式处置
-
-`case.yaml` 的 `safe_contrasts` 是判别联合——必须显式选择 `provided` 或 `unavailable`：
-
-```yaml
-# 有安全对照
-safe_contrasts:
-  status: provided
-  items:
-    - id: SAFE-01
-      function: SafeHandler
-      why_safe: has IsValidCallingPid guard
-      evidence_refs: [EV-SAFE-01]
-
-# 没有安全对照（必须解释 + 给搜索证据）
-safe_contrasts:
-  status: unavailable
-  reason: 未发现修复版本或语义等价安全路径
-  search_evidence_refs: [EV-SEARCH-01]
-```
-
-不能用空数组 `[]` 静默跳过。
-
-## validate.py 检查什么、不检查什么
-
-| 检查（机械） | 不检查（留给 Key B） |
-|-------------|-------------------|
-| 字段、枚举、非空约束 | 假设是否真正可证伪 |
-| evidence 引用是否存在 | EvidenceRecord 是否被错误分类 |
-| artifact 是否存在、hash 是否匹配 | 查询是否实现了文字主张 |
-| 状态是否超过机械上限 | 守卫是否真正有效 |
-| safe contrast 是否显式处置 | 是否共享安全不变量 |
-| not_required 是否仅用于 direct | 运行时现象是否构成安全后果 |
-| runtime_effect → L5 一致性 | supports 值是否正确（除 runtime_effect） |
-
-> validate.py 证明 Agent 尚未提交一个结构上不可能成立的状态，不证明候选成立。
-
-## 证据等级 L0–L5
-
-| 等级 | 可以支持的主张 | 常用工具 |
-|------|--------------|---------|
-| L0 文本 | 名称、位置、词汇、召回 | rg、源码阅读 |
-| L1 结构 | AST 类型、字段身份 | CodeQL、clang AST |
-| L2 局部关系 | 同函数控制、局部值流 | CodeQL local flow |
-| L3 跨函数 | 调用链、全局流 | CodeQL |
-| L4 语义桥接 | 同一安全不变量、信任边界 | 源码审计、独立查询 |
-| L5 运行时 | 可达、越权、状态变化 | harness、fuzz、sanitizer |
-
-**L0–L5 不是置信度阶梯**——错误的 source/sink 上的 L3 全局流不如准确的 L1 结构事实。
-
-## supports 字段
-
-EvidenceRecord 的 `supports` 声明这条证据支持什么：
-
-| supports 值 | 含义 | 机械限制 |
-|------------|------|---------|
-| `missing_enforcement` | 证明缺少有效约束 | 无（L0 文本也能看到缺守卫） |
-| `attacker_influence` | 证明攻击者可控 | 无（Key B 判断） |
-| `security_consequence` | 证明有安全后果 | 无（Key B 判断） |
-| `runtime_effect` | 证明运行时真实效果 | **必须 L5** |
-
-## semantic_bridge 字段
-
-候选的 `semantic_bridge` 声明是否与种子建立了语义桥接：
-
-| status | 含义 | 机械限制 |
-|--------|------|---------|
-| `proven` | 有 L4 语义桥接证据 | static_candidate 以上需要此或 not_required |
-| `partial` | 部分桥接 | 不满足 static_candidate |
-| `absent` | 无桥接 | 不满足 static_candidate |
-| `not_required` | 不需要（仅 direct 假设） | **必须 relation_to_seed=direct** |
-
-## 参考文档
-
-| 文档 | 内容 |
-|------|------|
-| `references/codeql-guide.md` | CodeQL 怎么用、能力探针、0 结果诊断、none-build 边界 |
-| `references/rg-guide.md` | rg 怎么用、L0 证据怎么写 |
-| `references/runtime-guide.md` | IPC harness/fuzz 怎么用、L5 证据怎么写 |
-| `references/evidence-levels.md` | L0–L5 详细定义 |
-| `references/acceptance-checklist.md` | Key A + Key B 检查清单 |
-| `references/state-rules.md` | 状态机规则和晋级条件 |
-| `references/routing-principles.md` | 工具路由原则 |
-| `references/budget-rules.md` | 查询预算和停止条件 |
-
-## 文件结构
-
-```
-hunts/<case-id>/
-├── case.yaml              # 语义合同
-├── hypotheses/
-│   ├── hypothesis-H1.yaml
-│   └── hypothesis-H2.yaml
-├── queries/               # CodeQL 查询（属于案例，不属于适配器）
-│   ├── qlpack.yml
-│   └── *.ql
-├── runs/
-│   ├── run-H1-R3-contract.yaml   # 实验前声明
-│   └── run-H1-R3-results.bqrs    # 原始结果
-├── raw-evidence/
-│   ├── H1-R3.jsonl        # EvidenceRecord JSONL
-│   └── H1-RUNTIME.jsonl
-├── candidates/
-│   └── candidate-C001.yaml
-└── handoff.md             # 交付说明
-```
-
-## normalize_bqrs.py 用法
 
 ```bash
-python normalize_bqrs.py \
-    --bqrs runs/H1-R3/results.bqrs \
-    --contract runs/H1-R3-contract.yaml \
-    --output raw-evidence/H1-R3.jsonl \
-    [--result-set "#select"]
+# Guard: per-case grep (CodeQL can't do this — returns 0 hits)
+grep -n "case static_cast\|ReadUint64\|UnmarshallingPidPlusId\|IsValidCallingPid\|ExtractPid" \
+  rs_client_to_render_connection_stub.cpp
+# Then manually compare: which case blocks read uint64 but lack IsValidCallingPid?
 ```
 
-run contract 格式：
-```yaml
-hypothesis_id: H1
-run_id: H1-R3
-tool: codeql
-evidence_class: L3           # 这条证据的等级（agent 声明，不是脚本猜测）
-supports: [missing_enforcement, attacker_influence]
-query_file: queries/q1-cooccurrence.ql
+**0 results ≠ no vulnerability.** If a tool returns 0 hits for a dimension, first diagnose: extraction failure? source-node modeling error? call resolution incomplete? true no-result? Each has a different fix. Record `result_count: "unknown"` on timeout — never `0`.
+
+## Step 2: Path Completeness (Per Sink, 5 Path Types)
+
+**Baseline failure:** All three runs only checked write/release path (IPC stub → mutator). Run 3 found the strongest variant via callback read path — but only because the skill profile mentioned "alternative flow shapes."
+
+For each sink found in Step 1, check ALL 5 path types:
+
+| Path type | What to check | How |
+|-----------|--------------|-----|
+| **Write/release** (IPC stub → mutator) | Does the IPC case have guard? | grep (Step 1 Guard dimension) |
+| **Read/callback** (callback → getter) | Is there a callback registration that reaches the getter without guard? | `grep -rn "SetCallback\|SetTypefaceQuery\|std::function.*uint64\|customTypeface"` |
+| **Command** (IPC → command → processing → mutator) | Does command processing check IsCallingPidValid? | CodeQL DataFlow source→sink + grep COMMIT_TRANSACTION handler |
+| **Destructor** (object lifecycle → destructor → mutator) | Does destructor reach sink? | codegraph: trace destructor callers |
+| **Getter** (object → getter → mutator) | Is getter called externally without guard? | CodeQL: getter + external caller (separate from mutator query) |
+
+**"Already guarded" verification:** When judging a candidate as "safe" because one path has guard, verify ALL paths. Baseline Run 2 judged RSTypefaceCache "safe" after checking write/release path — but missed the read/callback path which had NO guard. This was the strongest directly exploitable variant.
+
+## Step 3: Blind Spot Scanning (After Main Search)
+
+**Three runs all missed V20 and V21 — not accidentally, but structurally.**
+
+### 3a: Same-File Sibling Scan
+
+After finding a variant in a file, **do not stop scanning that file.** V20 was 75 lines before V8 in the same file, same pattern — all three runs missed it because they cognitively "closed" the file after finding V8.
+
+For each finding: grep the same file for all other `case static_cast` / `ReadUint64` / `UnmarshallingPidPlusId` lines. Check each remaining case for the same missing-guard pattern.
+
+### 3b: Sink Family Checklist
+
+List all known sink families from the seed analysis. **Explicitly search each one, even if CodeQL didn't hit.** V21 (AvcodecCache) was listed in the profile but nobody searched for it.
+
+### 3c: False-Positive Verification
+
+For each candidate judged "guarded" or "not a variant": verify the judgment checked ALL path types, not just one. The most dangerous mistake is single-path verification.
+
+### 3d: Amplification Factor Search
+
+Search for **systematic amplifiers** — one fix closes many variants:
+
+| Amplifier | How to search | Baseline example |
+|-----------|---------------|-----------------|
+| Base-class no-op guard (`return true`) | grep `IsCallingPidValid` in base class | `RSCommand::IsCallingPidValid` returns true → 113 template instances unguarded |
+| Source-level no validation | Check if source function validates before distributing | `UnmarshallingPidPlusId` no validation → 130 call sites exposed |
+| Log-only guard (logs but doesn't block) | grep `RS_LOGE.*IsCallingPidValid` + check if `return`/`break` follows | `COMMIT_TRANSACTION` handler: logs but still calls `CommitTransaction()` |
+
+## Step 4: Cross-Validation
+
+Each finding must be validated by a **different tool** from a different dimension:
+
+| Finding from | Validate with | Check |
+|-------------|---------------|-------|
+| CodeQL sink | grep | Is this sink reachable from an unguarded IPC case? |
+| grep unguarded case | codegraph | Does the uint64 actually reach a sink? |
+| Human "guarded" judgment | All paths | Did you check read/callback path, not just write/release? |
+| Amplification factor | CodeQL | How many call sites are affected? |
+
+## Step 5: Evidence Recording + Validation
+
+Write `hypothesis-*.yaml` for each search direction. Write `raw-evidence/*.jsonl` for each tool result. Write `candidate-*.yaml` referencing evidence.
+
+**`falsified_if` must be a real observable condition** — `TBD`/`N/A`/`TODO`/`unknown` are rejected by schema.
+
+**`evidence_refs` reference real EvidenceRecords** — `evidence_profile` is derived by `validate.py`, not hand-written. You cannot write `evidence_profile: [L5]` — you must reference an L5 EvidenceRecord.
+
+Run `python validate.py <hunt-dir>`. If it fails, go back and fix the specific issue.
+
+## State Ceiling (What validate.py Enforces)
+
+| State | Mechanical requirement |
+|-------|----------------------|
+| `exploratory` | ≥1 evidence ref |
+| `static_candidate` | evidence supports `missing_enforcement` + `semantic_bridge` ∈ {proven, not_required} + safe_contrasts disposed |
+| `security_relevant` | above + evidence supports `attacker_influence` AND `security_consequence` |
+| `confirmed` | above + L5 evidence supports `runtime_effect` + `runtime_provenance` |
+
+**Static finding ≠ vulnerability.** `confirmed` requires L5 runtime proof.
+
+## Rationalization Table
+
+| Excuse | Reality |
+|--------|--------|
+| "CodeQL returned 0 hits for guard dimension → no vulnerability" | CodeQL can't express "case block missing guard" — returns 0 for structural reasons. Use grep for guard dimension. |
+| "This file already checked (found V8) → move on" | V20 was 75 lines before V8, same pattern, same file. Same-file sibling scan is mandatory. |
+| "RSTypefaceCache write path has IsValidCallingPid → safe" | Only checked write/release path. Read/callback path had NO guard — strongest variant. Must check ALL 5 path types. |
+| "Profile listed AvcodecCache but CodeQL didn't hit → skip" | Sink family checklist requires explicit search even if no tool hit. V21 was missed this way. |
+| "CodeQL timed out → result_count: 0, no results" | Timeout = `result_count: "unknown"`, NOT 0. 0 conflates "no results" with "didn't finish." |
+| "line-proximity shows guard right before sink → high_confidence" | line-proximity is heuristic only — max `static_candidate`, never `high_confidence_static`. |
+| "Static candidate is clearly exploitable → call it vulnerability" | Static finding ≠ vulnerability. `confirmed` needs L5 runtime PoC. |
+| "I'll just use CodeQL for everything" | CodeQL returns 0 for guard dimension. grep returns incomplete for sink taxonomy. Each tool has structural blind spots — must match tool to dimension. |
+| "MCP tools failed last time → use bash" | MCP is now patched (65/65 tools, 38 verified). Use MCP for query dev/compile/run/decode. See `references/ql-mcp-playbook.md`. |
+
+## Red Flags — STOP and Re-check
+
+- About to skip same-file sibling scan after finding a variant
+- About to judge "guarded" after checking only one path type
+- About to skip a sink family because no tool hit it
+- About to write `result_count: 0` after a timeout
+- About to label a static candidate as `confirmed`
+- About to use only one tool for all dimensions
+- About to skip cross-validation
+
+## MCP Tools (Now Patched — 65/65 Working)
+
+See `references/ql-mcp-playbook.md` for the full 65-tool reference. Key workflow:
+
+```
+codeql_lsp_completion → write query (prevent API errors)
+codeql_query_compile → check before running
+codeql_query_run → execute → BQRS/SARIF
+codeql_bqrs_decode → read results
+sarif_diff_runs → compare query iterations
+read_database_source → read code with DB-consistent line numbers
 ```
 
-脚本只做：调官方 CLI → 附 provenance → 输出 JSONL。
-脚本不做：猜 controller/sink/guard、自动分配 L1/L2/L3、自动晋升候选。
+**CodeQL constraints:**
+- Same DB: strictly serial (IMB disk cache mutex lock)
+- none-build DB: all call graph conclusions are `coverage_bounded`
+- Capability probes must be structurally similar to real queries (or they give false negatives)
+- Canary: use `base_name`, not `api_qualified_name` (real DB resolves to base class)
 
-## 禁止
+## References
 
-- 不要跳过 validate.py 就宣布发现
-- 不要在 evidence_profile 里手写 `[L5]`——用 evidence_refs 引用真实证据
-- 不要用 `falsified_if: [TBD]` 占位
-- 不要用空数组跳过 safe_contrasts
-- 不要把 static candidate 叫 vulnerability
-- 不要把 CodeQL 命中叫 confirmed（需要 L5 运行时证据）
+| Document | Content |
+|----------|---------|
+| `references/codeql-guide.md` | CodeQL usage, capability probes, 0-result diagnosis, none-build boundaries |
+| `references/ql-mcp-playbook.md` | 65 MCP tools, query dev/compile/run/decode workflow, 7 high-value scenarios |
+| `references/evidence-levels.md` | L0–L5 definitions, supports field |
+| `references/acceptance-checklist.md` | Key A (mechanical) + Key B (semantic) checklists |
+| `references/state-rules.md` | State machine, semantic_bridge, bounded negatives |
+| `references/routing-principles.md` | Tool-dimension matching |
+| `references/budget-rules.md` | Query budget, timeout, degradation |
+| `references/rg-guide.md` | rg for L0 text evidence |
+| `references/runtime-guide.md` | IPC harness/fuzz for L5 runtime evidence |
+| `schemas.py` | Pydantic models — the 4 structural checkpoints |
+| `validate.py` | Reference integrity + state ceiling + safe contrast disposal |
+| `normalize_bqrs.py` | BQRS → normative EvidenceRecord JSONL |
