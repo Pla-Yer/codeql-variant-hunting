@@ -61,33 +61,11 @@ Write `case.yaml` with the four-tuple + `safe_contrasts` (peer-safe cases with g
 | **Path** | codegraph + CodeQL DataFlow (call chain tracing) | Can follow cross-function paths | grep — can't trace call graph |
 | **Boundary** | grep (IPC stub file enumeration: all `*stub*.cpp` OnRemoteRequest) | File enumeration + text scan | — |
 
-**Key query templates:**
+**Query templates** (mutator / getter / source / no-op): see `references/codeql-guide.md`. **Getter must be queried independently from mutator** — baseline Run 2 only matched mutators, missed getter paths; Run 3 found the strongest variant via getter path.
 
-```ql
-// Sink: mutator + uint64 + Instance() + no guard
-from FunctionCall fc, Function g, Parameter p, Class c
-where fc.getTarget() = g and g.getName().matches("release|erase|clear|remove|discard|unregister") and
-  p = g.getParameter(0) and p.getType().getName() in ["uint64_t","uint64","NodeId"] and
-  c = g.getDeclaringType() and exists(c.getMember("Instance")) and
-  not exists(Function guard | guard.getEnclosingFunction() = fc.getEnclosingFunction() and guard.calls(IsValidCallingPid))
-select c, g, fc.getLocation().getFile().getAbsolutePath(), fc.getLocation().getStartLine()
+**Guard audit** (per-case grep): see `references/rg-guide.md`. CodeQL returns 0 for guard dimension — this is structural, not fixable by better queries. Must use grep.
 
-// Sink: GETTER (must query independently — baseline runs missed getter paths)
-from FunctionCall fc, Function g, Parameter p, Class c
-where fc.getTarget() = g and g.getName().matches("get|has|find|lookup") and
-  p = g.getParameter(0) and p.getType().getName() in ["uint64_t","uint64","NodeId"] and
-  c = g.getDeclaringType() and exists(c.getMember("Instance"))
-select c, g, fc.getLocation().getFile().getAbsolutePath(), fc.getLocation().getStartLine()
-```
-
-```bash
-# Guard: per-case grep (CodeQL can't do this — returns 0 hits)
-grep -n "case static_cast\|ReadUint64\|UnmarshallingPidPlusId\|IsValidCallingPid\|ExtractPid" \
-  rs_client_to_render_connection_stub.cpp
-# Then manually compare: which case blocks read uint64 but lack IsValidCallingPid?
-```
-
-**0 results ≠ no vulnerability.** If a tool returns 0 hits for a dimension, first diagnose: extraction failure? source-node modeling error? call resolution incomplete? true no-result? Each has a different fix. Record `result_count: "unknown"` on timeout — never `0`.
+**0 results ≠ no vulnerability.** Diagnose: extraction failure? source-node modeling error? call resolution incomplete? true no-result? See `references/routing-principles.md` for diagnosis flowchart. Record `result_count: "unknown"` on timeout — never `0`.
 
 ## Step 2: Path Completeness (Per Sink, 5 Path Types)
 
@@ -111,27 +89,19 @@ For each sink found in Step 1, check ALL 5 path types:
 
 ### 3a: Same-File Sibling Scan
 
-After finding a variant in a file, **do not stop scanning that file.** V20 was 75 lines before V8 in the same file, same pattern — all three runs missed it because they cognitively "closed" the file after finding V8.
-
-For each finding: grep the same file for all other `case static_cast` / `ReadUint64` / `UnmarshallingPidPlusId` lines. Check each remaining case for the same missing-guard pattern.
+After finding a variant in a file, **do not stop scanning that file.** V20 was 75 lines before V8, same file, same pattern — all three runs missed it. See `references/rg-guide.md` for technique.
 
 ### 3b: Sink Family Checklist
 
-List all known sink families from the seed analysis. **Explicitly search each one, even if CodeQL didn't hit.** V21 (AvcodecCache) was listed in the profile but nobody searched for it.
+List all known sink families from seed analysis. **Explicitly search each one, even if CodeQL didn't hit.** V21 (AvcodecCache) was listed but nobody searched.
 
 ### 3c: False-Positive Verification
 
-For each candidate judged "guarded" or "not a variant": verify the judgment checked ALL path types, not just one. The most dangerous mistake is single-path verification.
+For each candidate judged "guarded" or "not a variant": verify the judgment checked ALL path types, not just one. Single-path verification is the most dangerous misjudgment. See `references/acceptance-checklist.md`.
 
 ### 3d: Amplification Factor Search
 
-Search for **systematic amplifiers** — one fix closes many variants:
-
-| Amplifier | How to search | Baseline example |
-|-----------|---------------|-----------------|
-| Base-class no-op guard (`return true`) | grep `IsCallingPidValid` in base class | `RSCommand::IsCallingPidValid` returns true → 113 template instances unguarded |
-| Source-level no validation | Check if source function validates before distributing | `UnmarshallingPidPlusId` no validation → 130 call sites exposed |
-| Log-only guard (logs but doesn't block) | grep `RS_LOGE.*IsCallingPidValid` + check if `return`/`break` follows | `COMMIT_TRANSACTION` handler: logs but still calls `CommitTransaction()` |
+Search for **systematic amplifiers** — one fix closes many variants: base-class no-op guard (`return true`), source-level no validation, log-only guard (logs but doesn't block). See `references/rg-guide.md` for grep patterns.
 
 ## Step 4: Cross-Validation
 
@@ -191,36 +161,23 @@ Run `python validate.py <hunt-dir>`. If it fails, go back and fix the specific i
 
 ## MCP Tools (Now Patched — 65/65 Working)
 
-See `references/ql-mcp-playbook.md` for the full 65-tool reference. Key workflow:
+Key workflow: `codeql_lsp_completion` → `codeql_query_compile` → `codeql_query_run` → `codeql_bqrs_decode` → `sarif_diff_runs` → `read_database_source`. See `references/ql-mcp-playbook.md` for full 65-tool reference.
 
-```
-codeql_lsp_completion → write query (prevent API errors)
-codeql_query_compile → check before running
-codeql_query_run → execute → BQRS/SARIF
-codeql_bqrs_decode → read results
-sarif_diff_runs → compare query iterations
-read_database_source → read code with DB-consistent line numbers
-```
-
-**CodeQL constraints:**
-- Same DB: strictly serial (IMB disk cache mutex lock)
-- none-build DB: all call graph conclusions are `coverage_bounded`
-- Capability probes must be structurally similar to real queries (or they give false negatives)
-- Canary: use `base_name`, not `api_qualified_name` (real DB resolves to base class)
+**CodeQL practical constraints** (IMB lock, capability probes, canary, none-build boundaries): see `references/budget-rules.md` and `references/codeql-guide.md`.
 
 ## References
 
 | Document | Content |
 |----------|---------|
-| `references/codeql-guide.md` | CodeQL usage, capability probes, 0-result diagnosis, none-build boundaries |
-| `references/ql-mcp-playbook.md` | 65 MCP tools, query dev/compile/run/decode workflow, 7 high-value scenarios |
-| `references/evidence-levels.md` | L0–L5 definitions, supports field |
-| `references/acceptance-checklist.md` | Key A (mechanical) + Key B (semantic) checklists |
-| `references/state-rules.md` | State machine, semantic_bridge, bounded negatives |
-| `references/routing-principles.md` | Tool-dimension matching |
-| `references/budget-rules.md` | Query budget, timeout, degradation |
-| `references/rg-guide.md` | rg for L0 text evidence |
-| `references/runtime-guide.md` | IPC harness/fuzz for L5 runtime evidence |
-| `schemas.py` | Pydantic models — the 4 structural checkpoints |
-| `validate.py` | Reference integrity + state ceiling + safe contrast disposal |
-| `normalize_bqrs.py` | BQRS → normative EvidenceRecord JSONL |
+| `references/codeql-guide.md` | Query templates (mutator/getter/source/no-op), structural blind spots, capability probes, IMB lock, 0-result diagnosis, none-build boundaries, canary |
+| `references/ql-mcp-playbook.md` | 65 MCP tools, decision tree, 7 high-value scenarios, patch maintenance |
+| `references/rg-guide.md` | Per-case guard audit, same-file sibling scan, sink family enumeration, amplification factor search (3 types with grep patterns) |
+| `references/routing-principles.md` | Tool-dimension matching table, structural blind spot analysis, 0-result diagnosis flowchart, cross-validation requirements |
+| `references/acceptance-checklist.md` | Key A (mechanical, validate.py) + Key B (semantic, independent review) + 4 blind spot checks + cross-validation |
+| `references/evidence-levels.md` | L0–L5 definitions, supports field, evidence_refs derivation (not hand-written profile) |
+| `references/state-rules.md` | State ceiling table, semantic_bridge, bounded negatives, evidence honesty |
+| `references/budget-rules.md` | IMB lock, probe false negatives, canary base_name, query budget, timeout→unknown, stop conditions |
+| `references/runtime-guide.md` | L5 evidence (IPC harness/fuzz), runtime_provenance, confirmed state requirements |
+| `schemas.py` | Pydantic models — 4 structural checkpoints (falsified_if, evidence_refs, state ceiling, safe_contrasts) |
+| `validate.py` | Reference integrity + artifact hash + semantic_bridge check + safe_contrasts disposal + state ceiling |
+| `normalize_bqrs.py` | Official CLI → normative EvidenceRecord JSONL (no BQRS parsing, no semantic guessing) |
