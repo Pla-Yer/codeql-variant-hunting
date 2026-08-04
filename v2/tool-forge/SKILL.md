@@ -134,6 +134,24 @@ Write `hypothesis-*.yaml` for each search direction. Write `raw-evidence/*.jsonl
 
 Run `python validate.py <hunt-dir>`. If it fails, go back and fix the specific issue.
 
+## Step 6: Output (Two Required Deliverables)
+
+Produce **two** output files:
+
+### 1. 问题清单 CSV
+
+A machine-readable issue list, one row per variant. Format: see `references/output-format.md`.
+
+### 2. 详细安全扫描报告 (Markdown)
+
+A human-readable report with: summary tables (by severity, by rule, by category) + per-variant detail (基本信息表 + 问题描述 + 数据流分析 + 攻击路径 + 问题代码 + 上下文代码 + 影响 + 修复建议). Format: see `references/output-format.md`.
+
+**Each variant must include:**
+- 数据流分析 (SOURCE → PROPAGATION → SINK)
+- 攻击路径 (入口 → 传播 → 利用 → 影响)
+- 问题代码 (annotated code with ← markers)
+- 上下文代码 (correct pattern for comparison, e.g., a guarded sibling case)
+
 ## State Ceiling (What validate.py Enforces)
 
 | State | Mechanical requirement |
@@ -190,6 +208,7 @@ Key workflow: `codeql_lsp_completion` → `codeql_query_compile` → `codeql_que
 | `references/state-rules.md` | State ceiling table, semantic_bridge, bounded negatives, evidence honesty |
 | `references/budget-rules.md` | IMB lock, probe false negatives, canary base_name, query budget, timeout→unknown, stop conditions |
 | `references/runtime-guide.md` | L5 evidence (IPC harness/fuzz), runtime_provenance, confirmed state requirements |
+| `references/output-format.md` | CSV 问题清单 + Markdown 详细报告模板 |
 | `schemas.py` | Pydantic models — 4 structural checkpoints (falsified_if, evidence_refs, state ceiling, safe_contrasts) |
 | `validate.py` | Reference integrity + artifact hash + semantic_bridge check + safe_contrasts disposal + state ceiling |
 | `normalize_bqrs.py` | Official CLI → normative EvidenceRecord JSONL (no BQRS parsing, no semantic guessing) |
