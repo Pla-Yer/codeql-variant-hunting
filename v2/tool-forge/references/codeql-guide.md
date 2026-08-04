@@ -4,7 +4,7 @@
 
 CodeQL 的强维度：**Sink**（按 mutator/getter 动词 + uint64 参数 + Instance() 三维交叉枚举）、**Source**（UnmarshallingPidPlusId/ReadUint64 调用全集）、**Path**（DataFlow/localTaint 跨函数路径）。
 
-CodeQL 的盲维度：**Guard**（"case block 缺 guard"是结构性缺失查询，`not exists` 在 case-block 级语义模糊——"没有调用守卫函数"不等于"应该有但没有"）。实验证明 CodeQL 在此维度返回 0 命中，根因是 cache mutator 调用不在 stub 内而在命令处理路径。**Guard 维度必须用 grep 逐 case 穷举。**
+CodeQL 的盲维度：**Guard**（"case block 缺 guard"是结构性缺失查询）。两个层面：直接原因是 cache mutator 调用不在 stub 内而在命令处理路径（改查询可部分缓解）；结构限制是 `not exists` 在 case-block 级语义模糊——"没有调用守卫"不等于"应该有但没有"（不可修复）。**Guard 维度必须用 grep 逐 case 穷举。** 详见 `routing-principles.md`。
 
 ## 查询模板
 

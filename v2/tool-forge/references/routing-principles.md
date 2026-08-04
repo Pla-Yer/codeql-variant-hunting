@@ -6,15 +6,9 @@
 
 不是"用什么工具搜索"，而是"每个维度用什么工具"。先确定维度，再选工具。
 
-## 工具-维度匹配表
+## 工具-维度匹配
 
-| 维度 | 正确工具 | 为什么 | 错误工具 | 失败原因 |
-|------|---------|--------|---------|---------|
-| **Sink** | CodeQL | 按 mutator/getter 动词 + uint64 参数 + Instance() 三维交叉匹配 | grep | 只能搜已知类名，不能按语义模式枚举 |
-| **Source** | CodeQL | 枚举所有 UnmarshallingPidPlusId/ReadUint64 调用点 | grep | 函数名匹配假阳性高 |
-| **Guard** | **grep** | 逐 case 文本对比守卫有无——grep 的天然优势 | CodeQL | `not exists` 在 case-block 级语义模糊，返回 0 命中 |
-| **Path** | codegraph + CodeQL DataFlow | 跨函数调用链追踪 | grep | 不能跟踪调用图 |
-| **Boundary** | grep | IPC stub 文件枚举 + 文本扫描 | — | — |
+匹配表见 `SKILL.md` Step 1。核心原则：不是"用什么工具搜索"，而是"每个维度用什么工具"。先确定维度，再选工具。
 
 ## 结构盲区分析
 
@@ -22,14 +16,13 @@
 
 ### CodeQL 的结构盲区：Guard 维度
 
-CodeQL 难以表达"这个 IPC case block 读了 uint64 但没有调用 IsValidCallingPid"这种**结构性缺失**查询。
+CodeQL 难以表达"这个 IPC case block 读了 uint64 但没有调用守卫函数"这种**结构性缺失**查询。
 
-**根因：** CodeQL 的 `not exists` 在 case-block 级别语义模糊——"没有调用 IsValidCallingPid"不等于"应该有但没有"。需要复杂的 `not exists` + `case block` 边界匹配。
+**两个层面：**
+1. **直接原因（可修复）**：当前查询假设 cache mutator 调用在 stub 函数体内——但实际调用在命令处理路径，不在 stub 内。改查询位置可以部分缓解。
+2. **结构限制（不可修复）**：即使改查询位置，`not exists` 在 case-block 级语义模糊——"没有调用守卫函数"不等于"应该有但没有"。判断"应该有"需要领域知识，CodeQL 无法自动推断。
 
-**实验证据：**
-- CodeQL 查询"stub 函数内直接调用 cache 单例"返回 0 命中——因为 cache mutator 调用不在 stub 内而在命令处理路径
-- 限制在 IPC 路径的查询也返回 0——因为 Parcel 读取调用大多在命令反序列化辅助代码中，不在 stub 本身
-- **结论：** Guard 维度必须用 grep 逐 case 穷举
+**结论：** Guard 维度必须用 grep 逐 case 穷举，不能依赖 CodeQL。
 
 ### grep 的结构盲区：Sink 维度
 

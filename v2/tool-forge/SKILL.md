@@ -1,6 +1,6 @@
 ---
 name: forge
-description: Use when finding sibling/variant vulnerabilities from a known C/C++ vulnerability (CVE, internal bug, fix commit) — a confirmed issue must exist as the semantic seed. Also use when you have a seed and a codebase and need to systematically search for same-semantic variants across multiple dimensions (sink, source, path, guard, boundary).
+description: Use when finding sibling/variant vulnerabilities from a known C/C++ vulnerability (CVE, internal bug, fix commit) — a confirmed issue must exist as the semantic seed. Also use when triaging CodeQL or grep matches into evidence-backed variant candidates across a C/C++ codebase.
 ---
 
 # FORGE — Variant Hunt
@@ -63,7 +63,7 @@ Each tool has **structural blind spots** — not accidental, but inherent to its
 
 **Query templates** (mutator / getter / source / no-op): see `references/codeql-guide.md`. **Getter must be queried independently from mutator** — a common mistake is to only match destructive operations (release/erase/clear) and miss read operations (get/has/find/lookup), which can be the strongest variant path.
 
-**Guard audit** (per-case grep): see `references/rg-guide.md`. CodeQL returns 0 for guard dimension — this is structural, not fixable by better queries. Must use grep.
+**Guard audit** (per-case grep): see `references/rg-guide.md`. CodeQL returns 0 for guard dimension — structural limitation (see `references/routing-principles.md` for two-level analysis). Must use grep.
 
 **0 results ≠ no vulnerability.** Diagnose: extraction failure? source-node modeling error? call resolution incomplete? true no-result? See `references/routing-principles.md` for diagnosis flowchart. Record `result_count: "unknown"` on timeout — never `0`.
 
@@ -155,6 +155,8 @@ Run `python validate.py <hunt-dir>`. If it fails, go back and fix the specific i
 | "line-proximity shows guard right before sink → high_confidence" | line-proximity is heuristic only — max `static_candidate`, never `high_confidence_static`. |
 | "Static candidate is clearly exploitable → call it vulnerability" | Static finding ≠ vulnerability. `confirmed` needs L5 runtime PoC. |
 | "I'll just use CodeQL for everything" | CodeQL returns 0 for guard dimension. grep returns incomplete for sink taxonomy. Each tool has structural blind spots — must match tool to dimension. |
+| "CodeQL confirmed the sink → no need for grep cross-validation" | Cross-validation catches false positives. CodeQL sink hit doesn't prove IPC reachability. Each finding must be validated by a different tool from a different dimension. |
+| "Found a variant → hunt complete" | One variant is just the start. 5-dimension search + 5 path types + blind spot scanning must ALL complete before the hunt is done. |
 | "MCP tools failed → use bash" | MCP is now patched (65/65 tools, 38 verified). Use MCP for query dev/compile/run/decode. See `references/ql-mcp-playbook.md`. |
 
 ## Red Flags — STOP and Re-check
