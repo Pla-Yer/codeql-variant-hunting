@@ -53,13 +53,13 @@ Write `case.yaml` with the four-tuple + `safe_contrasts` (peer-safe cases with g
 
 Each tool has **structural blind spots** — not accidental, but inherent to its cognitive architecture. Match tools to dimensions:
 
-| Dimension | Right tool | Why | Wrong tool + failure |
-|-----------|-----------|-----|---------------------|
-| **Sink** | CodeQL (mutator verb + uint64 param + Instance() pattern) | Can match semantic patterns across classes | grep — can only search known class names, can't enumerate by pattern |
-| **Source** | CodeQL (Parcel reader call enumeration) | Can enumerate all call sites | grep — too many false positives on function name |
-| **Guard** | **grep** (per-case text comparison: does this case block have the guard call?) | Text comparison is grep's strength | CodeQL — `not exists` on case-block level is structurally unresolvable, returns 0 hits |
-| **Path** | codegraph + CodeQL DataFlow (call chain tracing) | Can follow cross-function paths | grep — can't trace call graph |
-| **Boundary** | grep (IPC stub file enumeration: all `*stub*.cpp` OnRemoteRequest) | File enumeration + text scan | — |
+| Dimension | Right tool(s) | Why | Wrong tool + failure |
+|-----------|--------------|-----|---------------------|
+| **Sink** | CodeQL (mutator verb + uint64 param + Instance() pattern) **or** codebadger (`parameter.name("uniqueId")` reverse lookup) | CodeQL matches semantic patterns across classes; codebadger matches by AST parameter slot | grep — can only search known class names, can't enumerate by pattern |
+| **Source** | CodeQL (Parcel reader call enumeration) **or** codebadger (same parameter reverse lookup) | Can enumerate all call sites | grep — too many false positives on function name |
+| **Guard** | **grep** (per-case text comparison) **or** codebadger (negative evidence: `cpg.call.name(".*Guard.*")` → 0 = no guard) | grep does per-case; codebadger gives whole-CPG negative signal | CodeQL — `not exists` on case-block level is structurally unresolvable, returns 0 hits |
+| **Path** | codegraph + CodeQL DataFlow (call chain tracing) | Can follow cross-function paths | grep — can't trace call graph; codebadger — cross-CPG chains broken, in-CPG only |
+| **Boundary** | grep (IPC stub file enumeration: all `*stub*.cpp` OnRemoteRequest) | File enumeration + text scan | codebadger — CPG scope limited, external files need grep |
 
 **Query templates** (mutator / getter / source / no-op): see `references/codeql-guide.md`. **Getter must be queried independently from mutator** — a common mistake is to only match destructive operations (release/erase/clear) and miss read operations (get/has/find/lookup), which can be the strongest variant path.
 
@@ -174,7 +174,8 @@ A human-readable report with: summary tables (by severity, by rule, by category)
 | "CodeQL timed out → result_count: 0, no results" | Timeout = `result_count: "unknown"`, NOT 0. 0 conflates "no results" with "didn't finish." |
 | "line-proximity shows guard right before sink → high_confidence" | line-proximity is heuristic only — max `static_candidate`, never `high_confidence_static`. |
 | "Static candidate is clearly exploitable → call it vulnerability" | Static finding ≠ vulnerability. `confirmed` needs L5 runtime PoC. |
-| "I'll just use CodeQL for everything" | CodeQL returns 0 for guard dimension. grep returns incomplete for sink taxonomy. Each tool has structural blind spots — must match tool to dimension. |
+| "I'll just use CodeQL for everything" | CodeQL returns 0 for guard dimension. grep returns incomplete for sink taxonomy. codebadger can't close cross-CPG chains. Each tool has structural blind spots — must match tool to dimension. |
+| "codebadger CPG has the file → all queries are valid" | c2cpg coverage is non-deterministic — entire directories can be missing. Must verify target files in CPG before querying (`cpg.file.name(".*target.*").name.l`). See `references/codebadger-guide.md`. |
 | "CodeQL confirmed the sink → no need for grep cross-validation" | Cross-validation catches false positives. CodeQL sink hit doesn't prove IPC reachability. Each finding must be validated by a different tool from a different dimension. |
 | "Found a variant → hunt complete" | One variant is just the start. 5-dimension search + 5 path types + blind spot scanning must ALL complete before the hunt is done. |
 | "MCP tools failed → use bash" | MCP is now patched (65/65 tools, 38 verified). Use MCP for query dev/compile/run/decode. See `references/ql-mcp-playbook.md`. |
@@ -188,6 +189,7 @@ A human-readable report with: summary tables (by severity, by rule, by category)
 - About to label a static candidate as `confirmed`
 - About to use only one tool for all dimensions
 - About to skip cross-validation
+- About to use codebadger without verifying target files are in CPG
 
 ## MCP Tools (Now Patched — 65/65 Working)
 
@@ -209,6 +211,7 @@ Key workflow: `codeql_lsp_completion` → `codeql_query_compile` → `codeql_que
 | `references/budget-rules.md` | IMB lock, probe false negatives, canary base_name, query budget, timeout→unknown, stop conditions |
 | `references/runtime-guide.md` | L5 evidence (IPC harness/fuzz), runtime_provenance, confirmed state requirements |
 | `references/output-format.md` | CSV 问题清单 + Markdown 详细报告模板 |
+| `references/codebadger-guide.md` | CPGQL effective patterns, c2cpg coverage limits, known issues, workarounds |
 | `schemas.py` | Pydantic models — 4 structural checkpoints (falsified_if, evidence_refs, state ceiling, safe_contrasts) |
 | `validate.py` | Reference integrity + artifact hash + semantic_bridge check + safe_contrasts disposal + state ceiling |
 | `normalize_bqrs.py` | Official CLI → normative EvidenceRecord JSONL (no BQRS parsing, no semantic guessing) |

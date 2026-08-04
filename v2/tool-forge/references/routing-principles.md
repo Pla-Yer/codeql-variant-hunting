@@ -33,7 +33,23 @@ grep 难以系统性枚举所有"uint64 key + 无 pid 校验 + Instance() 单例
 **实验证据：**
 - grep 搜索只能覆盖已知类名，实验中只检查了已知的若干个单例
 - CodeQL 的三维交叉匹配发现了 grep 未列出的额外类（虽然可能含误报）
-- **结论：** Sink 维度必须用 CodeQL 系统枚举
+- codebadger `cpg.typeDecl.name(".*Cache.*")` 一次返回全部候选，比 grep 更系统
+- **结论：** Sink 维度用 CodeQL 或 codebadger 系统枚举
+
+### codebadger/Joern 的结构盲区：跨 CPG 调用链与覆盖率
+
+codebadger 的 CPGQL 擅长按 AST 结构反查（参数名、类型声明），但有两个结构性盲区：
+
+**1. c2cpg 覆盖不确定**：c2cpg 不是确定性全量解析器——目录级入选有随机性。实测中全模块 CPG（185 文件）可能整段缺失 `src/render/` 目录（0 文件）。**必须生成 CPG 后验证目标文件在其中**，否则后续所有查询都是空集。
+
+**2. 跨 CPG 调用链断**：单 CPG scope 有限，IPC stub/proxy/pipeline agent 可能在 CPG 之外。跨进程可达性判定（"调用链是否经 IPC 入口"）无法在单一 CPG 内闭合，**必须 grep 源码补齐外部 caller**。
+
+**codebadger 的独特强项**（grep 和 CodeQL 都做不到）：
+- `cpg.method.parameter.name("uniqueId").method.fullName.l` — 按参数名反查所有方法，跨别名/格式有效
+- `cpg.call.name(".*Guard.*").code.l` → 0 行 = 全 CPG 无守卫（负向证据）
+- `.code` 字段即时回看方法体源码
+
+**结论**：codebadger 适合发现阶段（枚举、负向证据、参数检索），grep/CodeQL 适合判定阶段（跨进程可达性、IPC 校验）。详见 `references/codebadger-guide.md`。
 
 ### 盲区的传播性
 
