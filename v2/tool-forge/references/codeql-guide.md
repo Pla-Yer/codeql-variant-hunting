@@ -26,6 +26,8 @@ select c, g, fc.getLocation().getFile().getAbsolutePath(), fc.getLocation().getS
 
 **教训：** 实验中只匹配 mutator（release/erase/clear）不匹配 getter（Get/Has/Find/Lookup）是常见错误。getter 路径上的变体可能是最强的可直接利用变体——必须独立查询 getter。
 
+**none-build DB 实践：** pattern-based query（`matches("get%")` + 类型匹配）可能返回 0（类型不解析）。改用 targeted name-based query（按已知函数名查询）更可靠。
+
 ```ql
 from FunctionCall fc, Function g, Parameter p, Class c
 where
@@ -85,8 +87,11 @@ select c, f, f.getLocation().getFile().getAbsolutePath(), f.getLocation().getSta
 
 C/C++ none 模式依赖推断编译单元、编译参数和 include path。自定义宏、外部依赖或生成代码较多时精度下降。
 
+**none-build DB 已知限制：**
+- `getDeclaringType()` 和 `getParameter().getType().getName()` 可能不解析——类型查询返回 0
+- 改用**函数名查询**（targeted name-based query）而非类型模式查询
 - `resolved_call_rate: partial` → 调用图结论标 `coverage_bounded: true`
-- 0 结果只形成**有范围**否定结论："在此 DB 的抽取覆盖与调用解析范围内，未观察到 X"
+- 0 结果只形成**有范围**否定结论
 - 宏密集/外部头缺失 → AST 可信但值流/控制结论降级或标 `unknown`
 
 ## 0 结果诊断

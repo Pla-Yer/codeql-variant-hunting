@@ -37,7 +37,9 @@ validate.py 证明 Agent 尚未提交一个结构上不可能成立的状态，�
 
 - [ ] guard 是否控制 sink？（不只是"有 guard 调用"——要检查 guard 的 return/break 是否阻止 sink 执行）
 - [ ] checked-ID == sink-ID？（不只是"有 IsValidCallingPid"——要检查传入的 ID 和 sink 用的 ID 是同一个）
+- [ ] **ID 字段是否多态？**（某些 `id` 字段在不同上下文下可以是不同类型——如 screenId 非 pid-encoded vs surfaceNodeId pid-encoded。变体只在 pid-encoded 类型时适用。检查 `id` 的实际语义。）
 - [ ] **是否检查了全部 5 路径？**（不只写/释放路径——还有读/回调、命令、析构、getter 路径）
+- [ ] **stub 无守卫时检查了 agent 层？**（某些框架在连接创建时存 `remotePid_`，传给 agent——stub 无守卫但 agent 可能有 downstream `ExtractPid(id) != remotePid` guard。检查 `remotePid_` 是否被传递且被用于比较。）
 
 **教训：** 实验中某候选在写/释放路径有守卫→判定"已防护"。但**读/回调路径**无 guard——这是最强的可直接利用变体。**单路径验证是最危险的误判。**
 

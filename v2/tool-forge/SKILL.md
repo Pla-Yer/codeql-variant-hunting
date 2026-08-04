@@ -83,6 +83,8 @@ For each sink found in Step 1, check ALL 5 path types:
 
 **"Already guarded" verification:** When judging a candidate as "safe" because one path has guard, verify ALL paths. A class can have guard on its write/release path but NO guard on its read/callback path — and the read path is often the directly exploitable one. Single-path verification is the most dangerous misjudgment.
 
+**Deferred guard check:** Some IPC frameworks store `remotePid_ = GetCallingPid()` at connection creation and pass it to agent methods. The stub may lack guard, but the agent layer MAY have a downstream `ExtractPid(id) != remotePid` guard. For each unguarded stub case: trace whether `remotePid_` is passed to the agent, and whether the agent actually uses it for caller-id comparison (not just stores it as metadata).
+
 ## Step 3: Blind Spot Scanning (After Main Search)
 
 After completing the 5-dimension search, perform explicit blind-spot scanning. These failures are **structural** — they happen because of how human/agent cognition works, not because of tool limitations.
@@ -124,7 +126,7 @@ Each finding must be validated by a **different tool** from a different dimensio
 
 ## Step 5: Evidence Recording + Validation
 
-Write `hypothesis-*.yaml` for each search direction. Write `raw-evidence/*.jsonl` for each tool result. Write `candidate-*.yaml` referencing evidence.
+Write `hypothesis-*.yaml` for each search direction. Write `raw-evidence/*.jsonl` for each tool result. Write `candidate-*.yaml` referencing evidence. If producing a report (not a formal hunt directory), safe_contrasts can be documented as a table in the seed analysis section.
 
 **`falsified_if` must be a real observable condition** — `TBD`/`N/A`/`TODO`/`unknown` are rejected by schema.
 

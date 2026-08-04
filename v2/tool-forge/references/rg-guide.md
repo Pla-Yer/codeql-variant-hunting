@@ -88,6 +88,15 @@ grep -rln "OnRemoteRequest" --include="*_stub*.cpp" .
 
 对每个 stub：检查是否有守卫调用。实验中发现某 stub 整个文件**零守卫且无获取调用者 PID 的调用**。
 
+**跨文件变体搜索：** 对每个有 uint64 reads 的 stub 文件，应用同样的逐 case 守卫审计 grep 模式：
+
+```bash
+# 对每个有 uint64 reads 的 stub，重复 guard audit
+grep -n "case static_cast\|ReadUint64\|UnmarshallingPidPlusId\|IsValidCallingPid\|ExtractPid" <stub-file>.cpp
+```
+
+种子文件的守卫审计模式可直接复用到其他 stub 文件——每个文件的 case 都需要人工对比守卫有无。
+
 ## EvidenceRecord 格式
 
 每行 grep 输出可转成一条 L0 EvidenceRecord：
