@@ -8,7 +8,7 @@
 
 ### 能力探针假阴性
 
-**探针必须与真实 stage 查询同构。** v1 RUN_RECORD §2.5 中 `probe_localtaint_seed.ql` 结构差（`matches("OnRemote%")` + 嵌套 exists）→ 误判 localTaint 不可用 → Q2/Q3 过早降级。真实 `q2-local-taint.ql` 14 秒跑通。
+**探针必须与真实 stage 查询同构。** 实验中出现过探针结构差（如 `matches("OnRemote%")` + 嵌套 exists）→ 误判能力不可用 → 过早降级。真实查询可能几十秒跑通。
 
 ### canary 匹配
 

@@ -30,12 +30,12 @@ Extract the vulnerability four-tuple from the seed:
 V_seed = (Source, Sink, Guard, Path)
 ```
 
-| Element | What to extract | PID/uniqueId example |
+| Element | What to extract | IPC ownership example |
 |---------|-----------------|---------------------|
-| **Source** | Attacker-controlled data entry (IPC Parcel, file, network) | `UnmarshallingPidPlusId` (Parcel uint64) |
-| **Sink** | Dangerous operation (cache mutator, resource release, privilege op) | `RSImageCache::*` (uint64 key, no pid check) |
-| **Guard** | Should exist but may be missing | `IsValidCallingPid(ExtractPid(id), callingPid)` |
-| **Path** | Source → Sink route (direct, command, callback, destructor) | IPC Parcel → Unmarshalling → RSImageCache mutator |
+| **Source** | Attacker-controlled data entry (IPC Parcel, file, network) | Parcel uint64 reader (e.g. `UnmarshallingPidPlusId`) |
+| **Sink** | Dangerous operation (cache mutator, resource release, privilege op) | Cache/resource class operation with uint64 key, no caller-id check |
+| **Guard** | Should exist but may be missing | Caller-id validation (e.g. `IsValidCallingPid(ExtractPid(id), callingPid)`) |
+| **Path** | Source → Sink route (direct, command, callback, destructor) | IPC Parcel → unmarshalling → cache mutator |
 
 Then derive 5 search dimensions:
 
@@ -51,17 +51,17 @@ Write `case.yaml` with the four-tuple + `safe_contrasts` (peer-safe cases with g
 
 ## Step 1: Five-Dimension Parallel Search
 
-**Critical insight from baseline experiments:** Each tool has **structural blind spots** — not accidental, but inherent to its cognitive architecture. Match tools to dimensions:
+Each tool has **structural blind spots** — not accidental, but inherent to its cognitive architecture. Match tools to dimensions:
 
 | Dimension | Right tool | Why | Wrong tool + failure |
 |-----------|-----------|-----|---------------------|
 | **Sink** | CodeQL (mutator verb + uint64 param + Instance() pattern) | Can match semantic patterns across classes | grep — can only search known class names, can't enumerate by pattern |
-| **Source** | CodeQL (UnmarshallingPidPlusId / ReadUint64 call enumeration) | Can enumerate all call sites | grep — too many false positives on function name |
-| **Guard** | **grep** (per-case text comparison: does this case block have IsValidCallingPid?) | Text comparison is grep's strength | CodeQL — `not exists` on case-block level is structurally unresolvable, returns 0 hits |
+| **Source** | CodeQL (Parcel reader call enumeration) | Can enumerate all call sites | grep — too many false positives on function name |
+| **Guard** | **grep** (per-case text comparison: does this case block have the guard call?) | Text comparison is grep's strength | CodeQL — `not exists` on case-block level is structurally unresolvable, returns 0 hits |
 | **Path** | codegraph + CodeQL DataFlow (call chain tracing) | Can follow cross-function paths | grep — can't trace call graph |
 | **Boundary** | grep (IPC stub file enumeration: all `*stub*.cpp` OnRemoteRequest) | File enumeration + text scan | — |
 
-**Query templates** (mutator / getter / source / no-op): see `references/codeql-guide.md`. **Getter must be queried independently from mutator** — baseline Run 2 only matched mutators, missed getter paths; Run 3 found the strongest variant via getter path.
+**Query templates** (mutator / getter / source / no-op): see `references/codeql-guide.md`. **Getter must be queried independently from mutator** — a common mistake is to only match destructive operations (release/erase/clear) and miss read operations (get/has/find/lookup), which can be the strongest variant path.
 
 **Guard audit** (per-case grep): see `references/rg-guide.md`. CodeQL returns 0 for guard dimension — this is structural, not fixable by better queries. Must use grep.
 
@@ -69,39 +69,47 @@ Write `case.yaml` with the four-tuple + `safe_contrasts` (peer-safe cases with g
 
 ## Step 2: Path Completeness (Per Sink, 5 Path Types)
 
-**Baseline failure:** All three runs only checked write/release path (IPC stub → mutator). Run 3 found the strongest variant via callback read path — but only because the skill profile mentioned "alternative flow shapes."
+A common failure is to only check the most obvious path (write/release via IPC stub). The strongest variants are often on **alternative paths** — especially read/callback paths that bypass IPC stub guards entirely.
 
 For each sink found in Step 1, check ALL 5 path types:
 
 | Path type | What to check | How |
 |-----------|--------------|-----|
 | **Write/release** (IPC stub → mutator) | Does the IPC case have guard? | grep (Step 1 Guard dimension) |
-| **Read/callback** (callback → getter) | Is there a callback registration that reaches the getter without guard? | `grep -rn "SetCallback\|SetTypefaceQuery\|std::function.*uint64\|customTypeface"` |
-| **Command** (IPC → command → processing → mutator) | Does command processing check IsCallingPidValid? | CodeQL DataFlow source→sink + grep COMMIT_TRANSACTION handler |
+| **Read/callback** (callback → getter) | Is there a callback registration that reaches the getter without guard? | grep for callback registration patterns taking uint64; codegraph trace callback callers |
+| **Command** (IPC → command → processing → mutator) | Does command processing check caller-id validity? | CodeQL DataFlow source→sink; grep command handler for log-only-or-no-block guards |
 | **Destructor** (object lifecycle → destructor → mutator) | Does destructor reach sink? | codegraph: trace destructor callers |
 | **Getter** (object → getter → mutator) | Is getter called externally without guard? | CodeQL: getter + external caller (separate from mutator query) |
 
-**"Already guarded" verification:** When judging a candidate as "safe" because one path has guard, verify ALL paths. Baseline Run 2 judged RSTypefaceCache "safe" after checking write/release path — but missed the read/callback path which had NO guard. This was the strongest directly exploitable variant.
+**"Already guarded" verification:** When judging a candidate as "safe" because one path has guard, verify ALL paths. A class can have guard on its write/release path but NO guard on its read/callback path — and the read path is often the directly exploitable one. Single-path verification is the most dangerous misjudgment.
 
 ## Step 3: Blind Spot Scanning (After Main Search)
 
-**Three runs all missed V20 and V21 — not accidentally, but structurally.**
+After completing the 5-dimension search, perform explicit blind-spot scanning. These failures are **structural** — they happen because of how human/agent cognition works, not because of tool limitations.
 
 ### 3a: Same-File Sibling Scan
 
-After finding a variant in a file, **do not stop scanning that file.** V20 was 75 lines before V8, same file, same pattern — all three runs missed it. See `references/rg-guide.md` for technique.
+After finding a variant in a file, **do not stop scanning that file.** A sibling variant can exist just tens of lines away, using the same pattern, and be missed because of cognitive closure ("this file is done"). For each finding: grep the same file for all other case blocks / uint64 reads / guard calls, and check each for the same missing-guard pattern. See `references/rg-guide.md` for technique.
 
 ### 3b: Sink Family Checklist
 
-List all known sink families from seed analysis. **Explicitly search each one, even if CodeQL didn't hit.** V21 (AvcodecCache) was listed but nobody searched.
+List all known sink families from seed analysis. **Explicitly search each one, even if CodeQL didn't hit.** A sink family listed in the case contract but not searched is a structural blind spot — the tool may not have matched the pattern, but the variant still exists.
 
 ### 3c: False-Positive Verification
 
-For each candidate judged "guarded" or "not a variant": verify the judgment checked ALL path types, not just one. Single-path verification is the most dangerous misjudgment. See `references/acceptance-checklist.md`.
+For each candidate judged "guarded" or "not a variant": verify the judgment checked ALL path types, not just one. See `references/acceptance-checklist.md`.
 
 ### 3d: Amplification Factor Search
 
-Search for **systematic amplifiers** — one fix closes many variants: base-class no-op guard (`return true`), source-level no validation, log-only guard (logs but doesn't block). See `references/rg-guide.md` for grep patterns.
+Search for **systematic amplifiers** — one fix closes many variants:
+
+| Amplifier | Pattern | How to search |
+|-----------|--------|---------------|
+| Base-class no-op guard | Base class guard method returns `true` unconditionally | grep guard method in base class; check return value |
+| Source-level no validation | Source function distributes attacker input without validating | Check source function implementation for validation before distribution |
+| Log-only guard | Guard check logs failure but does not return/break | grep for guard-failure logging; check if control flow continues past the log |
+
+See `references/rg-guide.md` for grep patterns.
 
 ## Step 4: Cross-Validation
 
@@ -140,14 +148,14 @@ Run `python validate.py <hunt-dir>`. If it fails, go back and fix the specific i
 | Excuse | Reality |
 |--------|--------|
 | "CodeQL returned 0 hits for guard dimension → no vulnerability" | CodeQL can't express "case block missing guard" — returns 0 for structural reasons. Use grep for guard dimension. |
-| "This file already checked (found V8) → move on" | V20 was 75 lines before V8, same pattern, same file. Same-file sibling scan is mandatory. |
-| "RSTypefaceCache write path has IsValidCallingPid → safe" | Only checked write/release path. Read/callback path had NO guard — strongest variant. Must check ALL 5 path types. |
-| "Profile listed AvcodecCache but CodeQL didn't hit → skip" | Sink family checklist requires explicit search even if no tool hit. V21 was missed this way. |
+| "This file already checked (found a variant) → move on" | A sibling variant can exist just tens of lines away in the same file, same pattern. Same-file sibling scan is mandatory. |
+| "This class has guard on the write path → safe" | Only checked write/release path. Read/callback path may have NO guard — often the strongest variant. Must check ALL 5 path types. |
+| "Sink family listed in case contract but no tool hit → skip" | Sink family checklist requires explicit search even if no tool hit. Variants exist regardless of tool coverage. |
 | "CodeQL timed out → result_count: 0, no results" | Timeout = `result_count: "unknown"`, NOT 0. 0 conflates "no results" with "didn't finish." |
 | "line-proximity shows guard right before sink → high_confidence" | line-proximity is heuristic only — max `static_candidate`, never `high_confidence_static`. |
 | "Static candidate is clearly exploitable → call it vulnerability" | Static finding ≠ vulnerability. `confirmed` needs L5 runtime PoC. |
 | "I'll just use CodeQL for everything" | CodeQL returns 0 for guard dimension. grep returns incomplete for sink taxonomy. Each tool has structural blind spots — must match tool to dimension. |
-| "MCP tools failed last time → use bash" | MCP is now patched (65/65 tools, 38 verified). Use MCP for query dev/compile/run/decode. See `references/ql-mcp-playbook.md`. |
+| "MCP tools failed → use bash" | MCP is now patched (65/65 tools, 38 verified). Use MCP for query dev/compile/run/decode. See `references/ql-mcp-playbook.md`. |
 
 ## Red Flags — STOP and Re-check
 

@@ -4,7 +4,7 @@
 
 CodeQL 的强维度：**Sink**（按 mutator/getter 动词 + uint64 参数 + Instance() 三维交叉枚举）、**Source**（UnmarshallingPidPlusId/ReadUint64 调用全集）、**Path**（DataFlow/localTaint 跨函数路径）。
 
-CodeQL 的盲维度：**Guard**（"case block 缺 guard"是结构性缺失查询，`not exists` 在 case-block 级语义模糊——"没有调用 IsValidCallingPid"不等于"应该有但没有"）。基线实验 Run 2 的 Q2 `FindIpcStubCacheCallMissingPidCheck` 返回 0 命中，根因是 cache mutator 调用不在 stub 内而在命令处理路径。**Guard 维度必须用 grep 逐 case 穷举。**
+CodeQL 的盲维度：**Guard**（"case block 缺 guard"是结构性缺失查询，`not exists` 在 case-block 级语义模糊——"没有调用守卫函数"不等于"应该有但没有"）。实验证明 CodeQL 在此维度返回 0 命中，根因是 cache mutator 调用不在 stub 内而在命令处理路径。**Guard 维度必须用 grep 逐 case 穷举。**
 
 ## 查询模板
 
@@ -24,7 +24,7 @@ select c, g, fc.getLocation().getFile().getAbsolutePath(), fc.getLocation().getS
 
 ### Sink 枚举：getter（必须独立查询）
 
-**基线教训：** Run 2 的 Q5 只匹配 mutator（release/erase/clear），不匹配 getter（Get/Has/Find/Lookup）。Run 3 通过 skill 指导检查 getter 路径，发现了 RSTypefaceCache 读路径——三次运行中唯一发现的可直接利用强变体。
+**教训：** 实验中只匹配 mutator（release/erase/clear）不匹配 getter（Get/Has/Find/Lookup）是常见错误。getter 路径上的变体可能是最强的可直接利用变体——必须独立查询 getter。
 
 ```ql
 from FunctionCall fc, Function g, Parameter p, Class c
@@ -62,7 +62,7 @@ select c, f, f.getLocation().getFile().getAbsolutePath(), f.getLocation().getSta
 
 ## 能力探针
 
-**基线教训（v1 RUN_RECORD §2.5）：** `probe_localtaint_seed.ql` 结构差（`matches("OnRemote%")` + 嵌套 exists）→ 误判 localTaint 不可用 → Q2/Q3 过早降级。真实 `q2-local-taint.ql` 14 秒跑通。**探针必须与真实 stage 查询同构。**
+**教训：** 探针结构差（如 `matches("OnRemote%")` + 嵌套 exists）会误判能力不可用 → 过早降级。真实查询可能几十秒跑通。**探针必须与真实 stage 查询同构。**
 
 6 个能力探针（从 v1 迁移）：
 
@@ -79,7 +79,7 @@ select c, f, f.getLocation().getFile().getAbsolutePath(), f.getLocation().getSta
 
 ## IMB 磁盘缓存互斥锁
 
-**基线教训（v1 RUN_RECORD §2.3）：** 同一 DB 上不能并行运行 `codeql query run`——IMB 磁盘缓存互斥锁会报 fatal error。**所有 `codeql query run` 严格串行。**
+**教训：** 同一 DB 上不能并行运行 `codeql query run`——IMB 磁盘缓存互斥锁会报 fatal error。**所有 `codeql query run` 严格串行。**
 
 ## none-build DB 结论边界
 

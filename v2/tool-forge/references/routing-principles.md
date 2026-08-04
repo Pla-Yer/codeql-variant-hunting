@@ -26,9 +26,9 @@ CodeQL 难以表达"这个 IPC case block 读了 uint64 但没有调用 IsValidC
 
 **根因：** CodeQL 的 `not exists` 在 case-block 级别语义模糊——"没有调用 IsValidCallingPid"不等于"应该有但没有"。需要复杂的 `not exists` + `case block` 边界匹配。
 
-**基线证据：**
-- Run 2 Q2 (`FindIpcStubCacheCallMissingPidCheck`) 返回 0 命中——cache mutator 调用不在 stub 内而在命令处理路径
-- Run 2 Q3 (`IpcParcelPidPlusIdWithoutCheck`) 限制在 zidl 路径，也返回 0——`UnmarshallingPidPlusId` 调用大多在命令反序列化辅助代码中
+**实验证据：**
+- CodeQL 查询"stub 函数内直接调用 cache 单例"返回 0 命中——因为 cache mutator 调用不在 stub 内而在命令处理路径
+- 限制在 IPC 路径的查询也返回 0——因为 Parcel 读取调用大多在命令反序列化辅助代码中，不在 stub 本身
 - **结论：** Guard 维度必须用 grep 逐 case 穷举
 
 ### grep 的结构盲区：Sink 维度
@@ -37,16 +37,16 @@ grep 难以系统性枚举所有"uint64 key + 无 pid 校验 + Instance() 单例
 
 **根因：** grep 是文本匹配，不理解类继承和方法语义。只能搜已知类名，不能按方法名语义模式（mutator 动词）+ 参数类型（uint64）+ 类结构（有 Instance()）三维交叉匹配。
 
-**基线证据：**
-- Run 1 step 7 搜了所有单例，但只检查了已知的 12 个
-- CodeQL Q5 发现了 Run 1 没列出的 `RSUnmarshalTaskManager::EndTask`（虽然是误报）
+**实验证据：**
+- grep 搜索只能覆盖已知类名，实验中只检查了已知的若干个单例
+- CodeQL 的三维交叉匹配发现了 grep 未列出的额外类（虽然可能含误报）
 - **结论：** Sink 维度必须用 CodeQL 系统枚举
 
 ### 盲区的传播性
 
 最危险的盲区不是单维度的，而是跨维度的"同文件兄弟"：
 
-**基线证据：** V8 (`TAKE_SURFACE_CAPTURE_WITH_ALL_WINDOWS`, line 1039) 被发现后，V20 (`TAKE_UI_CAPTURE_IN_RANGE`, line 964) 在同文件、同模式、**V8 前 75 行**，但被三次运行全部漏掉。根因：搜索者在找到 V8 后认知上"关闭"了对同文件其他 case 的检查。
+**实验证据：** 某变体被发现后，同文件、同模式、仅相距几十行的兄弟变体被多次实验全部漏掉。根因：搜索者在找到第一个命中后认知上"关闭"了对同文件其他 case 的检查。
 
 **理论表述：** 搜索空间的维度不是独立的——同一文件内的 case 之间存在**认知相关性**，搜索者倾向于在找到第一个命中后停止扫描同文件。这是**维度内盲区**，需要显式扫描来消除。
 

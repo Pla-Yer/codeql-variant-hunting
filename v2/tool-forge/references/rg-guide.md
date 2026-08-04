@@ -12,41 +12,40 @@ grep 的盲维度：**Sink**（不能按语义枚举 mutator 类——只能搜�
 
 ```bash
 grep -n "case static_cast\|ReadUint64\|UnmarshallingPidPlusId\|IsValidCallingPid\|ExtractPid" \
-  rs_client_to_render_connection_stub.cpp
+  <stub-file>.cpp
 ```
 
 输出示例：
 ```
 466: case static_cast<uint32_t>(...CREATE_NODE): ... IsValidCallingPid(ExtractPid(nodeId), callingPid)  ✓ 守卫
-1303: case static_cast<uint32_t>(...CLEAR_UIFIRST_CACHE): ... ClearUifirstCache(nodeId)              ✗ 无守卫
+1303: case static_cast<uint32_t>(...CLEAR_CACHE): ... ClearCache(nodeId)                              ✗ 无守卫
 ```
 
-对每个读 uint64 的 case block：检查同一 case 内是否有 `IsValidCallingPid` 或 `ExtractPid` 调用。标记：`guarded` / `unguarded` / `partial_guard`（如 V8 只设 `isSystemCalling` 但缺 `selfCapture`）。
+对每个读 uint64 的 case block：检查同一 case 内是否有守卫调用。标记：`guarded` / `unguarded` / `partial_guard`（如某 case 只设了一个权限标志但缺另一个必需的校验）。
 
 **关键：** cache mutator 调用通常不在 stub 内而在命令处理路径。CodeQL 的 `FindIpcStubCacheCallMissingPidCheck` 查询"stub 函数内直接调用 cache 单例"——但实际调用在 `rs_main_thread.cpp:1954`，不在 stub 内。所以 CodeQL 返回 0。grep 不受此限制——它只看文本。
 
 ## 同文件兄弟扫描（盲区扫描 3a）
 
-**基线教训：** V20 (`TAKE_UI_CAPTURE_IN_RANGE`, line 964) 在 V8 (`TAKE_SURFACE_CAPTURE_WITH_ALL_WINDOWS`, line 1039) **前 75 行**、同文件、同模式（`UnmarshallingPidPlusId` + 缺 `selfCapture`）。三次运行全部漏掉 V20——因为搜索者在找到 V8 后认知上"关闭"了对同文件其他 case 的检查。
+**教训：** 实验中多次出现同文件兄弟漏检——同模式变体在已发现变体附近几十行内，因认知闭合（"这文件检查完了"）而被跳过。
 
 **规则：** 找到一个变体后，**不要停止扫描同文件**。对同文件的每个其他 `case static_cast` 行，检查是否有相同的 uint64 读取 + 缺守卫模式。
 
 ```bash
-# 找到 V8 后，扫描同文件所有其他 case
-grep -n "case static_cast" rs_client_to_render_connection_stub.cpp
+# 找到变体后，扫描同文件所有其他 case
+grep -n "case static_cast" <stub-file>.cpp
 # 逐个检查每个 case 是否有同样的缺守卫模式
 ```
 
 ## Sink Family 枚举（盲区扫描 3b）
 
-**基线教训：** V21 (AvcodecCache) 列在 pattern profile 的 sink family 清单中，但三次运行都没人显式搜索它。
+**教训：** 实验中出现过 sink family 列在 case contract 中但无人显式搜索的情况——工具没命中不代表变体不存在。
 
 **规则：** 从种子分析中列出所有已知 sink family。即使 CodeQL 没有命中，也要逐个显式 grep 搜索。
 
 ```bash
 # 对每个已知 cache/resource 类，grep 其操作方法
-grep -rn "AvcodecVideo\|AvcodecCache" --include="*.cpp" --include="*.h"
-grep -rn "UifirstCache\|ClearUifirst" --include="*.cpp" --include="*.h"
+grep -rn "<CacheClassName>\|<CacheClassAlias>" --include="*.cpp" --include="*.h"
 ```
 
 ## 放大因子搜索（盲区扫描 3d）
@@ -60,25 +59,25 @@ grep 适合搜索三类系统性放大因子：
 grep -A5 "IsCallingPidValid" --include="*.cpp" --include="*.h" | grep "return.*true"
 ```
 
-**基线发现：** `RSCommand::IsCallingPidValid` 基类默认 `return true` → 113 个属性模板实例不校验（Run 2 Q9 发现）。
+**实验发现：** 某基类守卫方法默认 `return true`（no-op）→ 大量子类实例不校验。
 
 ### 源头无校验
 
 ```bash
-# 搜索 UnmarshallingPidPlusId 实现是否做源头校验
-grep -B5 -A15 "UnmarshallingPidPlusId" --include="*.cpp" | grep -c "IsValidCallingPid\|ExtractPid"
-# 如果 0 → 源头无校验 → 1 处修复覆盖 130 调用点
+# 搜索 source 函数实现是否做源头校验
+grep -B5 -A15 "<SourceFunctionName>" --include="*.cpp" | grep -c "IsValidCallingPid\|ExtractPid"
+# 如果 0 → 源头无校验 → 1 处修复覆盖所有调用点
 ```
 
 ### log-only 守卫（日志不阻断）
 
 ```bash
-# 搜索 IsCallingPidValid 失败后是否仅日志不阻断
+# 搜索守卫检查失败后是否仅日志不阻断
 grep -B2 -A5 "IsCallingPidValid.*failed\|IsCallingPidValid.*fail" --include="*.cpp"
 # 检查：日志后是否有 return/break？如果没有 → log-only
 ```
 
-**基线发现（V9）：** `COMMIT_TRANSACTION` handler 中 `IsCallingPidValid` 检查失败后仅 `RS_LOGE` 记日志，**不 return/break**，继续执行 `CommitTransaction(transactionData)`。仅 Run 1 发现。
+**实验发现：** 某命令处理器中守卫检查失败后仅记日志，**不 return/break**，继续执行危险操作。这类系统性缺陷影响所有经过该路径的命令。
 
 ## IPC Stub 边界枚举（Boundary 维度）
 
@@ -87,7 +86,7 @@ grep -B2 -A5 "IsCallingPidValid.*failed\|IsCallingPidValid.*fail" --include="*.c
 grep -rln "OnRemoteRequest" --include="*_stub*.cpp" .
 ```
 
-对每个 stub：检查是否有 `IsValidCallingPid` 调用。基线发现 `rs_service_to_render_connection_stub.cpp` 整个 stub **零守卫且无 GetCallingPid**（Run 1 发现 V10）。
+对每个 stub：检查是否有守卫调用。实验中发现某 stub 整个文件**零守卫且无获取调用者 PID 的调用**。
 
 ## EvidenceRecord 格式
 
@@ -100,10 +99,10 @@ grep -rln "OnRemoteRequest" --include="*_stub*.cpp" .
   "tool": "rg",
   "claim_ref": "H1",
   "fact_kind": "text_match",
-  "location": "rs_client_to_render_connection_stub.cpp:1310",
+  "location": "<stub-file>.cpp:1310",
   "supports": ["missing_enforcement"],
-  "raw": {"matched_text": "ClearUifirstCache(nodeId)"},
-  "command": "rg -n ClearUifirstCache rs_client_to_render_connection_stub.cpp"
+  "raw": {"matched_text": "<CacheMutatorCall>(nodeId)"},
+  "command": "rg -n <CacheMutatorCall> <stub-file>.cpp"
 }
 ```
 
