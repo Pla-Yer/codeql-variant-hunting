@@ -46,11 +46,15 @@ crash → L5 EvidenceRecord：
 
 ## confirmed 状态需要
 
-- L5 evidence supports `runtime_effect`
-- `runtime_provenance`：
+`confirmed` 是最高候选状态。validate.py 强制以下机械条件：
+
+- L5 evidence supports `runtime_effect`（schema 层面：runtime_effect → evidence_class=L5）
+- `runtime_provenance`（在 Candidate 上）：
   - `source_revision`：分析的源码 git commit
   - `environment`：运行环境描述
   - `replay_artifact_ref`：重放 artifact 的 EvidenceRecord ID
+
+没有 L5 + runtime_provenance，候选最多到 `security_relevant`。validate.py 会拒绝 `confirmed` 状态如果缺少这些。
 
 ## 局限
 

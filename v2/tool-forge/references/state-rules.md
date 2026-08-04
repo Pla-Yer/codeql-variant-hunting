@@ -14,14 +14,25 @@ confirmed
 
 **禁止跳级。** validate.py 检查声明性上限——当前状态是否自洽，不检查历史过程。
 
-## 各状态机械条件
+## 各状态机械条件（validate.py 声明性上限检查）
 
-| 状态 | 条件 |
-|------|------|
+validate.py 检查候选**当前状态**是否自洽——不检查是否按顺序经历了每个历史状态。
+
+| 状态 | 机械条件（全部必须满足，累积） |
+|------|----------------------|
 | `exploratory` | ≥1 有效 evidence ref |
 | `static_candidate` | 上述 + evidence supports 含 `missing_enforcement` + `semantic_bridge` ∈ {proven, not_required} + not_required → relation_to_seed=direct |
 | `security_relevant` | 上述 + evidence 分别 supports `attacker_influence` 和 `security_consequence` |
 | `confirmed` | 上述 + L5 evidence supports `runtime_effect` + `runtime_provenance`（source_revision + environment + replay_artifact_ref） |
+
+验证器报错示例：
+```
+C-001 声明为 confirmed，但缺少：
+- L5 evidence in profile (derived: [L3])
+- evidence supporting 'runtime_effect'
+- runtime_provenance
+请补充证据或将状态降级。
+```
 
 ## semantic_bridge
 

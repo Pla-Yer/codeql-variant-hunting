@@ -2,32 +2,89 @@
 
 ## Key A：实验有效性（机械检查，validate.py 执行）
 
-- [ ] evidence_refs 中的每个 ID 在 `raw-evidence/*.jsonl` 中存在
-- [ ] artifact 文件存在且 SHA-256 匹配
-- [ ] falsified_if 非空且无占位符（TBD/N/A/TODO/unknown）
-- [ ] safe_contrasts 显式处置（provided 有 items + evidence_refs；unavailable 有 reason + search_evidence_refs）
-- [ ] 候选状态不超过机械证据上限
-- [ ] semantic_bridge=not_required → relation_to_seed=direct
-- [ ] runtime_effect → evidence_class=L5
-- [ ] confirmed 状态有 runtime_provenance（source_revision + environment + replay_artifact_ref）
+validate.py 检查以下——不通过则 agent 必须回去补：
 
-Key A 不通过 → agent 必须回去补证据或降级状态，再跑 validate.py。
+- [ ] `falsified_if` 非空且无占位符（TBD/N/A/TODO/unknown 被拒绝）
+- [ ] 每个 `evidence_refs` ID 在 `raw-evidence/*.jsonl` 中存在
+- [ ] `artifact` 文件存在且 SHA-256 匹配
+- [ ] `safe_contrasts` 显式处置（provided 有 items+evidence_refs；unavailable 有 reason+search_evidence_refs）
+- [ ] 候选状态不超过机械证据上限（见 state-rules.md）
+- [ ] `semantic_bridge=not_required` → `relation_to_seed=direct`
+- [ ] `runtime_effect` in supports → `evidence_class=L5`
+- [ ] `confirmed` 状态有 `runtime_provenance`（source_revision + environment + replay_artifact_ref）
+
+validate.py 证明 Agent 尚未提交一个结构上不可能成立的状态，不证明候选成立。
 
 ## Key B：语义有效性（独立复核，不由工具执行者自己判定）
 
-- [ ] 查询是否真的实现文字主张（查询逻辑对应 claim 文字）
-- [ ] 守卫是否真正有效（guard 控制 sink、checked-ID == sink-ID）
-- [ ] 候选与种子是否共享 shared_invariant
-- [ ] 是否存在语义桥接（L4：源码审计/独立查询/补丁对照）
-- [ ] 攻击者是否真能到达 source（不只是数据流连通）
-- [ ] 运行时现象是否确实构成安全后果
-- [ ] supports 值是否正确分类（除 runtime_effect 外的机械检查无法覆盖）
+### 假设是否真正可证伪
 
-Key B 必须由独立验证者承担——可以是另一个 Agent，也可以是"确定性脚本检查 + 人工/Agent 语义复核"，但不能只接受查询作者自己的总结。
+- [ ] `falsified_if` 中的条件是否真的可观察、可检验？
+- [ ] 不是"理论上可证伪但实际无法操作"的条件？
+
+### EvidenceRecord 是否被正确分类
+
+- [ ] `evidence_class` 是否对应实际工具能力？（rg=L0，CodeQL AST=L1，localFlow=L2，callgraph=L3，源码审计=L4，harness/fuzz=L5）
+- [ ] `supports` 值是否正确？（L0 文本能看到缺守卫→`missing_enforcement` 合理；但 L0 不能 `supports: ["runtime_effect"]`——schema 会拒绝）
+- [ ] `coverage_bounded` 是否标注？（none-build DB / resolved_call_rate=partial 时必须标注）
+
+### 查询是否实现了文字主张
+
+- [ ] CodeQL 查询逻辑是否对应 `claim` 文字？
+- [ ] source/sink 建模是否正确？（`asDefiningArgument` vs `asExpr` — 选错会连错值）
+
+### 守卫是否真正有效
+
+- [ ] guard 是否控制 sink？（不只是"有 guard 调用"——要检查 guard 的 return/break 是否阻止 sink 执行）
+- [ ] checked-ID == sink-ID？（不只是"有 IsValidCallingPid"——要检查传入的 ID 和 sink 用的 ID 是同一个）
+- [ ] **是否检查了全部 5 路径？**（不只写/释放路径——还有读/回调、命令、析构、getter 路径）
+
+**基线教训：** Run 2 对 RSTypefaceCache 验证了写/释放路径有 `IsValidCallingPid` → 判定"已防护"。但**读路径**（`customTypefaceQueryfunc` 回调）无 guard——这是三次运行中最强的可直接利用变体。**单路径验证是最危险的误判。**
+
+### 是否共享安全不变量
+
+- [ ] 候选与种子是否共享 `shared_invariant`？
+- [ ] `semantic_bridge=proven` 时，是否有 L4 桥接证据（源码审计/独立查询/补丁对照）？
+
+### 是否有可信可达性
+
+- [ ] 攻击者是否真能到达 source？（不只是数据流连通——要检查 IPC 可达、权限边界）
+- [ ] 运行时现象是否确实构成安全后果？（crash 不等于安全漏洞——要有人可利用的后果）
+
+## 盲区扫描检查清单
+
+### 3a: 同文件兄弟扫描
+
+- [ ] 对每个发现的变体，扫描同文件中是否有同模式的其他 case
+- [ ] **基线教训：** V20 在 V8 前 75 行、同文件、同模式——三次都漏
+
+### 3b: Sink family 核对
+
+- [ ] 从种子分析列出的每个 sink family，逐一显式搜索（即使 CodeQL 没命中）
+- [ ] **基线教训：** V21 (AvcodecCache) 列在 profile 中但无人搜索
+
+### 3c: 误报排除验证
+
+- [ ] 对每个判定"已防护"或"非变体"的候选，验证是否只检查了一个路径
+- [ ] **基线教训：** Run 2 对 RSTypefaceCache 只检查写/释放路径 → 漏读路径
+
+### 3d: 放大因子搜索
+
+- [ ] 搜索基类 no-op 守卫（`IsCallingPidValid` 基类 `return true`）
+- [ ] 搜索源头无校验（`UnmarshallingPidPlusId` 实现是否做校验）
+- [ ] 搜索 log-only 守卫（检查失败后是否仅日志不阻断）
+- [ ] **基线教训：** V9 (COMMIT_TRANSACTION log-only) 仅 Run 1 发现
+
+## 交叉验证
+
+- [ ] CodeQL sink → grep 验证 IPC 可达性
+- [ ] grep unguarded case → codegraph 验证调用路径到达 sink
+- [ ] 人工判定"已防护" → 检查全部 5 路径
+- [ ] 放大因子 → CodeQL 量化影响范围
 
 ## 两钥匙关系
 
-- Key A 不通过 → 实验无效，结果不进证据账本。
-- Key A 通过但 Key B 不通过 → 结果进账本，但候选不晋级。
-- 两钥匙都通过 → 候选可按状态规则晋级。
-- Key B 的"语义桥接"不通过 → 候选最多到 static_candidate。
+- Key A 不通过 → 实验无效，结果不进证据账本
+- Key A 通过但 Key B 不通过 → 结果进账本，但候选不晋级
+- 两钥匙都通过 → 候选可按状态规则晋级
+- Key B 的"语义桥接"不通过 → 候选最多到 `static_candidate`

@@ -20,20 +20,22 @@
 - L3 全局流如果 source/sink 建模错误，证据价值低于 L1——等级不等于可信度。
 - 字段变异查询如果没有授权语义桥接，只能是探索性 L1 证据。
 
-## 不是置信度阶梯
+## 证据是引用集合，不是声明分数
 
-错误的 source/sink 上的 L3 全局流，不如准确的 L1 结构事实。
-一个结论往往需要证据**组合**（如 [L1, L3, L4]），而不是"最高等级"。
+`evidence_profile` 不是 agent 声明的字段——由 validate.py 从 `evidence_refs` 派生。agent 只写引用，不能手写 `[L5]`。
 
-记录方式：
 ```yaml
-# 正确 — evidence_refs 引用真实记录，validate.py 派生 profile
+# 正确 — evidence_refs 引用真实记录
 evidence_refs: [EV-H1-001, EV-H1-002, EV-H1-003]
+# validate.py 自动计算: profile = {L0, L1, L3}
 
-# ❌ 错误 — agent 手写分数
+# ❌ 被 extra="forbid" 拒绝
 evidence_profile: [L1, L3, L4]
 highest_level: L4
+confidence_score: 0.95
 ```
+
+错误的 source/sink 上的 L3 全局流，不如准确的 L1 结构事实。一个结论往往需要证据**组合**，而不是"最高等级"。
 
 ## EvidenceRecord 的 supports 字段
 
