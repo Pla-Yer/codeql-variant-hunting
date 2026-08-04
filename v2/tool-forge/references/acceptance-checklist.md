@@ -51,6 +51,7 @@ validate.py 证明 Agent 尚未提交一个结构上不可能成立的状态，�
 ### 是否有可信可达性
 
 - [ ] 攻击者是否真能到达 source？（不只是数据流连通——要检查 IPC 可达、权限边界）
+- [ ] **检查 access verifier / permission gate** — IPC 框架可能有 access verifier（如 `IsExclusiveVerificationPassed`、`IsSystemCalling`、`CheckPermission`）。如果接口不在 verifier switch 中，default `hasPermission` 可能是 `true`——意味着所有应用可达。检查每个变体接口在 access verifier 中的 default 权限，这直接影响严重程度评估。
 - [ ] 运行时现象是否确实构成安全后果？（crash 不等于安全漏洞——要有人可利用的后果）
 
 ## 盲区扫描检查清单

@@ -1,0 +1,74 @@
+seed:
+  description: >
+    RSImageCache 所有操作方法只接受 uniqueId (uint64, 高32位为pid) 作为键，
+    不校验 ExtractPid(uniqueId) 与 IPC 框架提供的真实 callingPid 是否匹配，
+    恶意应用可跨进程访问/释放其他进程缓存。
+  source: "RSMarshallingHelper::UnmarshallingPidPlusId(parcel, uniqueId) — rs_image_base.cpp:411"
+  sink: "RSImageCache::Instance().{CachePixelMap|GetPixelMapCache|ReleasePixelMapCache|...}(uniqueId)"
+  guard: "IsValidCallingPid(ExtractPid(uniqueId), callingPid) — 定义于 rs_client_to_service_connection_stub.cpp:317 / rs_client_to_render_connection_stub.cpp:263，typeface cases 已使用"
+  path: "COMMIT_TRANSACTION → transaction data → draw command → RSMarshallingHelper::Unmarshalling(RSImage) → RSImageBase::Unmarshalling → UnmarshallingPidPlusId → RSImageCache"
+  guard_function_names: ["IsValidCallingPid", "ExtractPid"]
+  source_function_names: ["UnmarshallingPidPlusId", "UnmarshallingPidPlusIdNoChangeIfZero"]
+
+safe_contrasts:
+  - case: "NEED_REGISTER_TYPEFACE"
+    file: "rosen/modules/render_service/main/render_server/transaction/zidl/rs_client_to_service_connection_stub.cpp"
+    line: 2132
+    guard: "IsValidCallingPid(ExtractPid(uniqueId), callingPid)"
+    status: provided
+  - case: "REGISTER_TYPEFACE"
+    file: "rosen/modules/render_service/main/render_server/transaction/zidl/rs_client_to_service_connection_stub.cpp"
+    line: 2160
+    guard: "IsValidCallingPid(ExtractPid(uniqueId), callingPid)"
+    status: provided
+  - case: "UNREGISTER_TYPEFACE"
+    file: "rosen/modules/render_service/main/render_server/transaction/zidl/rs_client_to_service_connection_stub.cpp"
+    line: 2190
+    guard: "IsValidCallingPid(ExtractPid(uniqueId), callingPid)"
+    status: provided
+  - case: "REGISTER_SHARED_TYPEFACE"
+    file: "rosen/modules/render_service/main/render_server/transaction/zidl/rs_client_to_service_connection_stub.cpp"
+    line: 2210
+    guard: "IsValidCallingPid(ExtractPid(sharedTypeface.id_), callingPid)"
+    status: provided
+  - case: "SET_WINDOW_CONTAINER"
+    file: "rosen/modules/render_service/core/transaction/zidl/rs_client_to_render_connection_stub.cpp"
+    line: 1273
+    guard: "IsValidCallingPid(ExtractPid(nodeId), callingPid)"
+    status: provided
+  - case: "RELEASE_CANVAS_DRAWING_NODE_SURFACE (deferred)"
+    file: "rosen/modules/render_service/core/rs_render_pipeline_agent.cpp"
+    line: 2698
+    guard: "ExtractPid(nodeId) != remotePid (deferred guard)"
+    status: provided
+  - case: "CREATE_CANVAS_DRAWING_NODE_SURFACE (deferred)"
+    file: "rosen/modules/render_service/core/rs_render_pipeline_agent.cpp"
+    line: 2636
+    guard: "ExtractPid(nodeId) != remotePid (deferred guard)"
+    status: provided
+
+variants:
+  - id: VULN-1
+    severity: CRITICAL
+    file: "rosen/modules/render_service_base/src/render/rs_image_base.cpp"
+    line: 411
+    sink: "RSImageCache::Instance().{CachePixelMap|GetPixelMapCache|ReleasePixelMapCache|...}(uniqueId)"
+    guard: absent
+    path_type: command (COMMIT_TRANSACTION → draw command → RSImage unmarshalling → RSImageCache)
+    accessible_to: "ALL apps (COMMIT_TRANSACTION default hasPermission=true in access verifier)"
+  - id: VULN-2
+    severity: MEDIUM
+    file: "rosen/modules/render_service/core/transaction/zidl/rs_client_to_render_connection_stub.cpp"
+    line: 1303
+    sink: "RSUifirstManager::Instance().AddMarkedClearCacheNode(id)"
+    guard: absent (connection layer does not pass remotePid_; agent layer has no ExtractPid check)
+    path_type: write/release (IPC stub → connection → agent → RSUifirstManager)
+    accessible_to: "TaskManager only (IsTaskManagerCalling)"
+  - id: VULN-3
+    severity: MEDIUM
+    file: "rosen/modules/render_service/core/transaction/zidl/rs_client_to_render_connection_stub.cpp"
+    line: 1253
+    sink: "surfaceNode->SetLayerTop / SetTopLayerZOrder via GetRenderNode<RSSurfaceRenderNode>(nodeId)"
+    guard: absent (connection layer does not pass remotePid_; agent layer has no ExtractPid check)
+    path_type: write (IPC stub → connection → agent → RSSurfaceRenderNode)
+    accessible_to: "StylusService only (IsStylusServiceCalling)"

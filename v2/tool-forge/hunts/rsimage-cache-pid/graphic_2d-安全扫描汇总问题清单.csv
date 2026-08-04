@@ -1,0 +1,90 @@
+序号,仓库,类别,规则 ID,规则名称,严重程度,文件,行号,函数,问题描述,影响,修复建议,问题代码,上下文代码
+1,graphic_2d,权限校验,VULN-1,"Missing PID validation in RSImageCache via RSImage unmarshalling — cross-process cache access/release",CRITICAL,rosen/modules/render_service_base/src/render/rs_image_base.cpp,411-466,RSImageBase::Unmarshalling,"【变体狩猎】【PID校验缺失】RSImage 反序列化路径中 UnmarshallingPidPlusId(parcel, uniqueId) 读取攻击者可控的 uint64 uniqueId 后，直接传入 RSImageCache::Instance() 的所有操作方法（CachePixelMap/GetPixelMapCache/ReleasePixelMapCache 等），未校验 ExtractPid(uniqueId) 与 IPC 框架提供的 callingPid 是否匹配。COMMIT_TRANSACTION 接口对所有应用开放（access verifier default hasPermission=true），任意应用均可构造携带伪造 uniqueId 的 RSImage 事务。","跨进程缓存读取（信息泄露）、缓存污染、缓存释放（拒绝服务/潜在 UAF）。恶意应用可读取/释放其他进程的 PixelMap 和 Drawing::Image 缓存，导致其他进程渲染异常或崩溃。","在 RSImageBase::Unmarshalling 读取 uniqueId 后、调用 RSImageCache 前，添加 IsValidCallingPid(ExtractPid(uniqueId), callingPid) 校验；或在 RSMarshallingHelper::Unmarshalling(PixelMap, uniqueId) 层添加校验。参照 rs_client_to_service_connection_stub.cpp:2132 的 NEED_REGISTER_TYPEFACE case。","// rs_image_base.cpp:411-466
+static bool UnmarshallingIdAndRect(Parcel& parcel, ...) {
+    if (!RSMarshallingHelper::UnmarshallingPidPlusId(parcel, uniqueId)) {  // ← 攻击者可控
+        return false;
+    }
+    ...
+}
+bool RSImageBase::UnmarshallingDrawingImageAndPixelMap(Parcel& parcel, uint64_t uniqueId, ...) {
+    ...
+    img = RSImageCache::Instance().GetDrawingImageCache(uniqueId);      // ← 无守卫！getter 路径
+    ...
+    RSImageCache::Instance().CachePixelMap(uniqueId, pixelMap);         // ← 无守卫！cache 路径
+    ...
+    RSImageCache::Instance().DiscardEditablePixelMapCache(uniqueId);   // ← 无守卫！release 路径
+}","// rs_client_to_service_connection_stub.cpp:2132 — 有守卫的 typeface case（对比）
+case NEED_REGISTER_TYPEFACE: {
+    uint64_t uniqueId{0};
+    data.ReadUint64(uniqueId);
+    if (IsValidCallingPid(ExtractPid(uniqueId), callingPid)) {  // ← 正确
+        result = RSTypefaceCache::Instance().HasTypeface(uniqueId, hash);
+    }
+}"
+2,graphic_2d,权限校验,VULN-2,"Missing PID validation in CLEAR_UIFIRST_CACHE — cross-process UIFirst cache clear",MEDIUM,rosen/modules/render_service/core/transaction/zidl/rs_client_to_render_connection_stub.cpp,1303-1311,RSClientToRenderConnectionStub::CLEAR_UIFIRST_CACHE,"【变体狩猎】【PID校验缺失】CLEAR_UIFIRST_CACHE case 读取 uint64 nodeId 后直接调用 ClearUifirstCache(nodeId)，无 IsValidCallingPid(ExtractPid(nodeId), callingPid) 守卫。连接层 RSClientToRenderConnection::ClearUifirstCache 未传 remotePid_，agent 层 RSRenderPipelineAgent::ClearUifirstCache 也无 ExtractPid 检查。该接口仅 TaskManager 可调用（IsTaskManagerCalling），但 TaskManager 可清除任意进程的 UIFirst 缓存。","跨进程 UIFirst 缓存清除，Task Manager 可清除其他进程的子线程渲染缓存，导致其他进程渲染性能降级。","在 stub case 或 RSClientToRenderConnection::ClearUifirstCache 中添加 IsValidCallingPid(ExtractPid(nodeId), callingPid) 校验；或参照 ReleaseCanvasDrawingNodeSurface 传递 remotePid_ 并在 agent 层检查 ExtractPid(nodeId) != remotePid。参照同文件 SET_WINDOW_CONTAINER case (line 1273)。","// rs_client_to_render_connection_stub.cpp:1303-1311
+case CLEAR_UIFIRST_CACHE: {
+    NodeId nodeId = {};
+    if (!data.ReadUint64(nodeId)) {       // ← 攻击者可控
+        break;
+    }
+    ClearUifirstCache(nodeId);             // ← 无守卫！
+    break;
+}
+// rs_client_to_render_connection.cpp:580
+void ClearUifirstCache(NodeId id) {
+    renderPipelineAgent_->ClearUifirstCache(id);  // ← 未传 remotePid_！
+}
+// rs_render_pipeline_agent.cpp:973
+void ClearUifirstCache(NodeId id) {
+    auto task = [id]() -> void {
+        RSUifirstManager::Instance().AddMarkedClearCacheNode(id);  // ← 无 ExtractPid 检查！
+    };
+}","// rs_client_to_render_connection_stub.cpp:1265-1279 — 有守卫的兄弟 case（对比）
+case SET_WINDOW_CONTAINER: {
+    NodeId nodeId = {};
+    data.ReadUint64(nodeId);
+    if (!IsValidCallingPid(ExtractPid(nodeId), callingPid)) {  // ← 正确
+        break;
+    }
+    SetWindowContainer(nodeId, isEnabled);
+}
+// rs_render_pipeline_agent.cpp:2698 — deferred guard（对比）
+void ReleaseCanvasDrawingNodeSurface(NodeId nodeId, pid_t remotePid) {
+    if (ExtractPid(nodeId) != remotePid) {  // ← 正确（deferred guard）
+        return;
+    }
+}"
+3,graphic_2d,权限校验,VULN-3,"Missing PID validation in SET_LAYER_TOP_FOR_HARDWARE_COMPOSER — cross-process layer manipulation",MEDIUM,rosen/modules/render_service/core/transaction/zidl/rs_client_to_render_connection_stub.cpp,1253-1262,RSClientToRenderConnectionStub::SET_LAYER_TOP_FOR_HARDWARE_COMPOSER,"【变体狩猎】【PID校验缺失】SET_LAYER_TOP_FOR_HARDWARE_COMPOSER case 读取 uint64 nodeId 后直接调用 SetLayerTopForHWC(nodeId, isTop, topLayerZOrder)，无 IsValidCallingPid(ExtractPid(nodeId), callingPid) 守卫。连接层未传 remotePid_，agent 层 RSRenderPipelineAgent::SetLayerTopForHWC 也无 ExtractPid 检查，直接按 nodeId 查找其他进程的 RSSurfaceRenderNode 并修改其图层属性。该接口仅 StylusService 可调用（IsStylusServiceCalling）。","跨进程图层属性篡改，Stylus Service 可修改其他进程 Surface 节点的 HWC 图层 Z-Order 和 top 标志，导致视觉层叠异常。","在 stub case 或 RSClientToRenderConnection::SetLayerTopForHWC 中添加 IsValidCallingPid(ExtractPid(nodeId), callingPid) 校验；或参照 ReleaseCanvasDrawingNodeSurface 传递 remotePid_ 并在 agent 层检查 ExtractPid(nodeId) != remotePid。参照同文件 SET_WINDOW_CONTAINER case (line 1273)。","// rs_client_to_render_connection_stub.cpp:1253-1262
+case SET_LAYER_TOP_FOR_HARDWARE_COMPOSER: {
+    NodeId nodeId = {};
+    bool isTop{false};
+    uint32_t topLayerZOrder = 0;
+    if (!data.ReadUint64(nodeId) || ...) {  // ← 攻击者可控
+        break;
+    }
+    SetLayerTopForHWC(nodeId, isTop, topLayerZOrder);  // ← 无守卫！
+    break;
+}
+// rs_render_pipeline_agent.cpp:918-937
+ErrCode SetLayerTopForHWC(NodeId nodeId, bool isTop, uint32_t zOrder) {
+    auto task = [...]() -> void {
+        auto surfaceNode = context.GetNodeMap()
+            .GetRenderNode<RSSurfaceRenderNode>(nodeId);  // ← 跨进程查找节点
+        surfaceNode->SetLayerTop(isTop, false);           // ← 篡改属性
+        surfaceNode->SetTopLayerZOrder(zOrder);           // ← 篡改属性
+    };
+}","// rs_client_to_render_connection_stub.cpp:1265-1279 — 有守卫的兄弟 case（对比）
+case SET_WINDOW_CONTAINER: {
+    NodeId nodeId = {};
+    data.ReadUint64(nodeId);
+    if (!IsValidCallingPid(ExtractPid(nodeId), callingPid)) {  // ← 正确
+        break;
+    }
+    SetWindowContainer(nodeId, isEnabled);
+}
+// rs_render_pipeline_agent.cpp:2636 — deferred guard（对比）
+void CreateCanvasDrawingNodeSurface(NodeId nodeId, pid_t remotePid) {
+    if (ExtractPid(nodeId) != remotePid) {  // ← 正确（deferred guard）
+        return;
+    }
+}"

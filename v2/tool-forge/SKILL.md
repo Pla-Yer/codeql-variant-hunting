@@ -63,6 +63,11 @@ Don't assume the seed's functions/patterns are the only ones. This codebase may 
 
 This understanding informs Steps 1-3: you search for ALL patterns you discovered, not just the seed's patterns.
 
+**Search all layers regardless of seed framing.** The seed tells you WHERE the vulnerability is, not WHERE TO SEARCH. The seed may point to a sink class, an IPC stub case, or a data flow path — but variants exist across ALL layers. Regardless of where the seed points:
+- **Audit ALL IPC stub files** — even if the seed points to a sink class (not a stub), other stub cases may reach OTHER sinks with the same missing guard
+- **Trace ALL sink families** — even if the seed points to a specific IPC stub case, the same guard pattern may be missing on entirely different resource types reachable via command/data deserialization paths (not direct stub cases)
+- **Check ALL path types** — even if the seed describes one path, "hidden sinks" may exist: sinks not directly in any IPC stub but reachable via transaction data deserialization, command processing, or object lifecycle
+
 ## Step 1: Five-Dimension Parallel Search
 
 Each tool has **structural blind spots** — not accidental, but inherent to its cognitive architecture. Match tools to dimensions:
@@ -87,7 +92,7 @@ Each tool has **structural blind spots** — not accidental, but inherent to its
 
 A common failure is to only check the most obvious path (write/release via IPC stub). The strongest variants are often on **alternative paths** — especially read/callback paths that bypass IPC stub guards entirely.
 
-For each sink found in Step 1, check ALL 5 path types:
+For each sink found in Step 1, check ALL 5 path types. **Sinks may be "hidden"** — not directly in any IPC stub case but reachable via transaction data deserialization, command processing, or object lifecycle. If the seed points to a sink class (not a stub case), trace backward to find ALL entry paths to that sink, including command/data-deserialization paths that bypass IPC stub guards entirely.
 
 | Path type | What to check | How |
 |-----------|--------------|-----|
@@ -203,6 +208,7 @@ A human-readable report with: summary tables (by severity, by rule, by category)
 | "Found a variant → hunt complete" | One variant is just the start. 5-dimension search + 5 path types + blind spot scanning must ALL complete before the hunt is done. |
 | "I found the obvious sink families → that's all" | Less obvious families may exist (frame stability, watermark, listener registration, etc.). Discover systematically via project docs + grep Instance() + codebadger typeDecl + CodeQL parameter lookup. A family you didn't discover is a blind spot you don't know you have. |
 | "Only searching the seed's stub file is enough" | Other stub files may have the same unguarded pattern. Cross-file variants are easy to miss. Apply per-case guard audit to EACH stub with uint64 reads. |
+| "The seed points to a sink class → I only need to search that sink's paths" | The seed tells you WHERE the vulnerability is, not WHERE TO SEARCH. Other sink families, other IPC stub cases, and hidden command-path sinks may share the same missing guard. Search all layers: audit all stubs, trace all families, check all path types. |
 | "MCP tools failed → use bash" | MCP is now patched (65/65 tools, 38 verified). Use MCP for query dev/compile/run/decode. See `references/ql-mcp-playbook.md`. |
 
 ## Red Flags — STOP and Re-check
@@ -216,6 +222,7 @@ A human-readable report with: summary tables (by severity, by rule, by category)
 - About to skip cross-validation
 - About to use codebadger without verifying target files are in CPG
 - About to search only the seed's stub file (other stubs may have cross-file variants)
+- About to search only the layer the seed points to (sink class / IPC stub / path — search ALL layers)
 - About to skip project docs reading (codebase may use different function names for same security primitive)
 
 ## MCP Tools (Now Patched — 65/65 Working)
