@@ -49,6 +49,20 @@ Then derive 5 search dimensions:
 
 Write `case.yaml` with the four-tuple + `safe_contrasts` (peer-safe cases with guard). **safe_contrasts must be explicitly disposed** — `provided` with evidence, or `unavailable` with reason + search evidence. Empty array is rejected by schema.
 
+## Step 0.5: Project Understanding (before searching)
+
+Don't assume the seed's functions/patterns are the only ones. This codebase may use different functions for the same security primitive. Read project documentation and code to discover ALL relevant patterns:
+
+1. **Read project docs** — README, architecture docs, security design docs, API references, code comments. Understand the project's IPC framework, security model, naming conventions, and resource management patterns. The project may have docs explaining its security architecture, resource lifecycle, IPC boundaries.
+
+2. **Discover all guard functions** — From the seed's guard, search for ALL functions that serve the same purpose (identity extraction, permission check, ownership validation). The codebase may use different function names for different resource types — don't assume there's only one guard function.
+
+3. **Discover all source functions** — From the seed's source, search for ALL functions that read attacker-controlled data into the same type. Different code paths may use different reader functions — don't assume there's only one.
+
+4. **Discover all sink families** — From the seed's sink, search broadly for similar resource operations. Don't limit to families you already know — actively discover new ones through project docs, code patterns (singleton + uint64 parameter), codebadger typeDecl/parameter reverse lookup, and CodeQL queries. **A family you didn't discover is a blind spot you don't even know you have.**
+
+This understanding informs Steps 1-3: you search for ALL patterns you discovered, not just the seed's patterns.
+
 ## Step 1: Five-Dimension Parallel Search
 
 Each tool has **structural blind spots** — not accidental, but inherent to its cognitive architecture. Match tools to dimensions:
@@ -59,7 +73,9 @@ Each tool has **structural blind spots** — not accidental, but inherent to its
 | **Source** | CodeQL (Parcel reader call enumeration) **or** codebadger (same parameter reverse lookup) | Can enumerate all call sites | grep — too many false positives on function name |
 | **Guard** | **grep** (per-case text comparison) **or** codebadger (negative evidence: `cpg.call.name(".*Guard.*")` → 0 = no guard) | grep does per-case; codebadger gives whole-CPG negative signal | CodeQL — `not exists` on case-block level is structurally unresolvable, returns 0 hits |
 | **Path** | codegraph + CodeQL DataFlow (call chain tracing) | Can follow cross-function paths | grep — can't trace call graph; codebadger — cross-CPG chains broken, in-CPG only |
-| **Boundary** | grep (IPC stub file enumeration: all `*stub*.cpp` OnRemoteRequest) | File enumeration + text scan | codebadger — CPG scope limited, external files need grep |
+| **Boundary** | grep (ALL stub files with uint64 reads — apply per-case guard audit to EACH) | Per-file guard audit scales to all stubs | codebadger — CPG scope limited, external files need grep |
+
+**Cross-file search:** For EACH stub file that reads uint64, apply the same per-case guard audit grep pattern. Don't just search the seed's stub file — other stub files may have the same unguarded pattern. Cross-file variants are easy to miss if you only search the seed's file.
 
 **Query templates** (mutator / getter / source / no-op): see `references/codeql-guide.md`. **Getter must be queried independently from mutator** — a common mistake is to only match destructive operations (release/erase/clear) and miss read operations (get/has/find/lookup), which can be the strongest variant path.
 
@@ -93,9 +109,16 @@ After completing the 5-dimension search, perform explicit blind-spot scanning. T
 
 After finding a variant in a file, **do not stop scanning that file.** A sibling variant can exist just tens of lines away, using the same pattern, and be missed because of cognitive closure ("this file is done"). For each finding: grep the same file for all other case blocks / uint64 reads / guard calls, and check each for the same missing-guard pattern. See `references/rg-guide.md` for technique.
 
-### 3b: Sink Family Checklist
+### 3b: Sink Family Discovery + Checklist
 
-List all known sink families from seed analysis. **Explicitly search each one, even if CodeQL didn't hit.** A sink family listed in the case contract but not searched is a structural blind spot — the tool may not have matched the pattern, but the variant still exists.
+Don't just "list known sink families" — **actively discover new ones** before checking:
+
+1. From project docs (Step 0.5): what resource types, cache types, manager classes exist in this codebase?
+2. From code: grep for `Instance()` singleton + uint64 parameter methods — these are potential sinks you may not know about
+3. From codebadger: `cpg.typeDecl.name(".*<pattern>.*")` or `cpg.method.parameter.name("<key-param>")` reverse lookup
+4. From CodeQL: parameter type + method name pattern matching
+
+Then **explicitly search each discovered family, even if no tool hit it.** A family listed but not searched is a structural blind spot — the tool may not have matched the pattern, but the variant still exists.
 
 ### 3c: False-Positive Verification
 
@@ -178,6 +201,8 @@ A human-readable report with: summary tables (by severity, by rule, by category)
 | "codebadger CPG has the file → all queries are valid" | c2cpg coverage is non-deterministic — entire directories can be missing. Must verify target files in CPG before querying (`cpg.file.name(".*target.*").name.l`). See `references/codebadger-guide.md`. |
 | "CodeQL confirmed the sink → no need for grep cross-validation" | Cross-validation catches false positives. CodeQL sink hit doesn't prove IPC reachability. Each finding must be validated by a different tool from a different dimension. |
 | "Found a variant → hunt complete" | One variant is just the start. 5-dimension search + 5 path types + blind spot scanning must ALL complete before the hunt is done. |
+| "I found the obvious sink families → that's all" | Less obvious families may exist (frame stability, watermark, listener registration, etc.). Discover systematically via project docs + grep Instance() + codebadger typeDecl + CodeQL parameter lookup. A family you didn't discover is a blind spot you don't know you have. |
+| "Only searching the seed's stub file is enough" | Other stub files may have the same unguarded pattern. Cross-file variants are easy to miss. Apply per-case guard audit to EACH stub with uint64 reads. |
 | "MCP tools failed → use bash" | MCP is now patched (65/65 tools, 38 verified). Use MCP for query dev/compile/run/decode. See `references/ql-mcp-playbook.md`. |
 
 ## Red Flags — STOP and Re-check
@@ -190,6 +215,8 @@ A human-readable report with: summary tables (by severity, by rule, by category)
 - About to use only one tool for all dimensions
 - About to skip cross-validation
 - About to use codebadger without verifying target files are in CPG
+- About to search only the seed's stub file (other stubs may have cross-file variants)
+- About to skip project docs reading (codebase may use different function names for same security primitive)
 
 ## MCP Tools (Now Patched — 65/65 Working)
 
