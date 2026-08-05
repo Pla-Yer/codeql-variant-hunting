@@ -2,7 +2,18 @@
 
 ## 1. 问题清单 CSV
 
-文件名：`<repo>-安全扫描汇总问题清单.csv`
+文件名：`<repo>_<seed>-安全扫描汇总问题清单.csv`
+
+**文件名占位符**（两个交付物共用）：
+
+| 占位符 | 含义 | 示例 |
+|--------|------|------|
+| `<repo>` | 扫描仓库名 | `graphic_2d` |
+| `<seed>` | 种子标识 — 优先 CVE ID（可读）；无 CVE 时用种子的**简短可读描述**（漏洞模式 + 受影响组件，连字符拼接）。不要用 fix commit hash（对人完全不可读） | `CVE-2024-12345`、`ipc-cache-pid-missing` |
+
+示例：`graphic_2d_CVE-2024-12345-安全扫描汇总问题清单.csv`；`graphic_2d_ipc-cache-pid-missing-安全扫描汇总问题清单.csv`
+
+> 命名理由：`repo + seed` 唯一标识一次变体狩猎运行；seed 用 CVE 或可读描述（非 hash）保证人眼可辨；日期已在报告正文「扫描时间」中记录，无需冗余进文件名。
 
 ### 列定义
 
@@ -50,7 +61,9 @@ case CREATE_NODE:
 
 ## 2. 详细安全扫描报告 (Markdown)
 
-文件名：`<repo>-安全扫描报告-zh.md`
+文件名：`<repo>_<seed>-安全扫描报告-zh.md`
+
+占位符定义见上文「问题清单 CSV」的占位符表。示例：`graphic_2d_CVE-2024-12345-安全扫描报告-zh.md`
 
 ### 报告结构
 
@@ -58,6 +71,7 @@ case CREATE_NODE:
 # 安全扫描报告
 
 **扫描目标:** `<repo>`
+**种子标识:** `<seed>` （CVE ID / bug ID / fix commit 短 hash，变体狩猎的语义种子）
 **发现问题总数:** <N>
 **扫描时间:** YYYY-MM-DD HH:MM
 

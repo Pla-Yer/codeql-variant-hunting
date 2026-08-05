@@ -168,7 +168,7 @@ Each finding must be validated by a **different tool** from a different dimensio
 
 ## Step 5: Evidence Recording + Validation
 
-Write `hypothesis-*.yaml` for each search direction. Write `raw-evidence/*.jsonl` for each tool result. Write `candidate-*.yaml` referencing evidence. If producing a report (not a formal hunt directory), safe_contrasts can be documented as a table in the seed analysis section.
+Write `hypothesis-*.yaml` for each search direction. Write `raw-evidence/*.jsonl` for each tool result. Write `candidate-*.yaml` referencing evidence. Shape examples: `references/artifact-contracts.md` (`schemas.py` is normative). If producing a report (not a formal hunt directory), safe_contrasts can be documented as a table in the seed analysis section.
 
 **`falsified_if` must be a real observable condition** — `TBD`/`N/A`/`TODO`/`unknown` are rejected by schema.
 
@@ -265,6 +265,7 @@ Key workflow: `codeql_lsp_completion` → `codeql_query_compile` → `codeql_que
 | `references/runtime-guide.md` | L5 evidence (IPC harness/fuzz), runtime_provenance, confirmed state requirements |
 | `references/output-format.md` | CSV 问题清单 + Markdown 详细报告模板 |
 | `references/codebadger-guide.md` | CPGQL effective patterns, c2cpg coverage limits, known issues, workarounds |
+| `references/artifact-contracts.md` | Concrete YAML/JSON shape examples for the 4 hunt artifacts (case.yaml / hypothesis / evidence JSONL / candidate); `schemas.py` is normative |
 | `schemas.py` | Pydantic models — 4 structural checkpoints (falsified_if, evidence_refs, state ceiling, safe_contrasts) |
 | `validate.py` | Reference integrity + artifact hash + semantic_bridge check + safe_contrasts disposal + state ceiling |
 | `normalize_bqrs.py` | Official CLI → normative EvidenceRecord JSONL (no BQRS parsing, no semantic guessing) |
