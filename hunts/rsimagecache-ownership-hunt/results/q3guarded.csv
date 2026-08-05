@@ -1,4 +1,0 @@
-"col0","col1","col2","col3","col4"
-"rs_client_to_service_connection_stub.cpp",2125,2132,"HasTypeface","GUARDED — excluded_with_proof"
-"rs_client_to_service_connection_stub.cpp",2153,2164,"RegisterTypeface","GUARDED — excluded_with_proof"
-"rs_client_to_service_connection_stub.cpp",2183,2191,"UnRegisterTypeface","GUARDED — excluded_with_proof"

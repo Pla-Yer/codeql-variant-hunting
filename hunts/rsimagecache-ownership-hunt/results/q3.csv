@@ -1,6 +1,0 @@
-"sink","col1"
-"call to ClearUifirstCache","Q3: no effective ownership guard for ClearUifirstCache at line 1289 (source ReadUint64 at line 1284 in rs_client_to_render_connection_stub.cpp)"
-"call to AvcodecVideoGet","Q3: no effective ownership guard for AvcodecVideoGet at line 274 (source ReadUint64 at line 269 in rs_service_to_render_connection_stub.cpp)"
-"call to RegisterTypeface","Q3: no effective ownership guard for RegisterTypeface at line 638 (source ReadUint64 at line 629 in rs_service_to_render_connection_stub.cpp)"
-"call to UnRegisterTypeface","Q3: no effective ownership guard for UnRegisterTypeface at line 659 (source ReadUint64 at line 653 in rs_service_to_render_connection_stub.cpp)"
-"call to AvcodecVideoGet","Q3: no effective ownership guard for AvcodecVideoGet at line 3403 (source ReadUint64 at line 3398 in rs_client_to_service_connection_stub.cpp)"

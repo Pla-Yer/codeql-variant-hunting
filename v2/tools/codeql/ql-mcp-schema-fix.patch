@@ -1,0 +1,27 @@
+# ql-mcp-schema-fix.patch — Fix 24 empty-schema MCP tools (standalone diff)
+#
+# Root cause: buildEnhancedToolSchema() wraps the raw Zod shape in ZodEffects,
+# which zod-to-json-schema cannot unwrap -> empty {properties:{}, additionalProperties:false}.
+# Fix: pass the raw shape directly, bypassing buildEnhancedToolSchema.
+#
+# Apply manually (from inside the package directory):
+#   PKG=$(npm root -g)/codeql-development-mcp-server
+#   cd "$PKG" && patch -p1 < /path/to/ql-mcp-schema-fix.patch
+#
+# Or use the wrapper script (preferred, handles path detection):
+#   ./scripts/patch-ql-mcp-schema.sh          # apply
+#   ./scripts/patch-ql-mcp-schema.sh --check   # verify
+#   ./scripts/patch-ql-mcp-schema.sh --revert   # undo
+#
+# Re-apply after `npm install -g` / `npm update` overwrites the dist file.
+--- a/dist/codeql-development-mcp-server.js
++++ b/dist/codeql-development-mcp-server.js
+@@ -194706,7 +194706,7 @@
+     inputSchema,
+     resultProcessor = defaultCLIResultProcessor
+   } = definition;
+-  const enhancedSchema = buildEnhancedToolSchema(inputSchema);
++  const enhancedSchema = inputSchema;
+   server.registerTool(
+     name,
+     {

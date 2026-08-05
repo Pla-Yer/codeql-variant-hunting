@@ -1,5 +1,5 @@
 ---
-name: forge
+name: forge-variant-hunting
 description: Use when finding sibling/variant vulnerabilities from a known C/C++ vulnerability (CVE, internal bug, fix commit) — a confirmed issue must exist as the semantic seed. Also use when triaging CodeQL or grep matches into evidence-backed variant candidates across a C/C++ codebase.
 ---
 
@@ -10,6 +10,18 @@ description: Use when finding sibling/variant vulnerabilities from a known C/C++
 Variant vulnerability = same vulnerability semantics, different in at least one dimension. No single tool covers all dimensions. Search orthogonally: 5 dimensions × right tool per dimension × cross-validate × blind-spot scan.
 
 **Core principle:** 用便宜工具形成地图，用结构工具验证关系，用运行时工具证明效果。
+
+**⚠️ 使用任何工具前，必须先读对应的参考文档。** 每个工具的参考文档包含正确的 API/类型名、可直接复制的查询模板、已知盲点和陷阱。凭记忆写查询会导致语法错误（类型名写错、方法名写错）和遗漏盲点。读文档是使用工具的前置条件，不是可选步骤。
+
+| 工具 | 必读文档 | 读什么 |
+|------|---------|--------|
+| CodeQL | `references/codeql-guide.md` | 查询模板（可复制）、正确的类型名和方法名、none-build 实践 |
+| CodeQL MCP | `references/ql-mcp-playbook.md` | 65 个 MCP 工具、工作流（compile→run→decode）、决策树 |
+| codebadger | `references/codebadger-guide.md` | CPGQL 有效模式、c2cpg 覆盖限制、必做工作流（验证文件在 CPG） |
+| grep | `references/rg-guide.md` | 逐 case guard 审计模式、同文件兄弟扫描、sink family 枚举 |
+| 工具-维度适配 | `references/routing-principles.md` | 哪个工具管哪个维度、盲点交叉覆盖、0 结果诊断流程 |
+
+文档短且聚焦——读 2 分钟，修语法错误要 10 分钟以上。
 
 ## When to Use
 
@@ -82,9 +94,11 @@ Each tool has **structural blind spots** — not accidental, but inherent to its
 
 **Cross-file search:** For EACH stub file that reads uint64, apply the same per-case guard audit grep pattern. Don't just search the seed's stub file — other stub files may have the same unguarded pattern. Cross-file variants are easy to miss if you only search the seed's file.
 
-**Query templates** (mutator / getter / source / no-op): see `references/codeql-guide.md`. **Getter must be queried independently from mutator** — a common mistake is to only match destructive operations (release/erase/clear) and miss read operations (get/has/find/lookup), which can be the strongest variant path.
+**codebadger CPG 生成需要 30-90 秒。** 在 Step 1 开始时立即 `generate_cpg`（异步加载），这样 grep/CodeQL 搜索完成时 CPG 已就绪。不要因为"要等加载"而跳过 codebadger——先启动再做其他搜索。**使用 codebadger 前必须读 `references/codebadger-guide.md`**——它包含必做工作流（先验证目标文件在 CPG 再查询）和有效的 CPGQL 模式。
 
-**Guard audit** (per-case grep): see `references/rg-guide.md`. CodeQL returns 0 for guard dimension — structural limitation (see `references/routing-principles.md` for two-level analysis). Must use grep.
+**CodeQL 查询：必须先读 `references/codeql-guide.md` 再写。** 它包含正确的类型名（如 `ReinterpretCast` 而非 `ReinterpretExpr`）、正确的方法名（如 `getExpr()` 而非 `getOperand()`）、可直接复制的查询模板。**Getter must be queried independently from mutator** — a common mistake is to only match destructive operations (release/erase/clear) and miss read operations (get/has/find/lookup), which can be the strongest variant path.
+
+**Guard audit** (per-case grep): **必须先读 `references/rg-guide.md`**——它包含逐 case grep 模式、同文件兄弟扫描技术、amplification factor 搜索模式。CodeQL returns 0 for guard dimension — structural limitation (see `references/routing-principles.md` for two-level analysis). Must use grep.
 
 **0 results ≠ no vulnerability.** Diagnose: extraction failure? source-node modeling error? call resolution incomplete? true no-result? See `references/routing-principles.md` for diagnosis flowchart. Record `result_count: "unknown"` on timeout — never `0`.
 
@@ -112,7 +126,7 @@ After completing the 5-dimension search, perform explicit blind-spot scanning. T
 
 ### 3a: Same-File Sibling Scan
 
-After finding a variant in a file, **do not stop scanning that file.** A sibling variant can exist just tens of lines away, using the same pattern, and be missed because of cognitive closure ("this file is done"). For each finding: grep the same file for all other case blocks / uint64 reads / guard calls, and check each for the same missing-guard pattern. See `references/rg-guide.md` for technique.
+After finding a variant in a file, **do not stop scanning that file.** A sibling variant can exist just tens of lines away, using the same pattern, and be missed because of cognitive closure ("this file is done"). For each finding: grep the same file for all other case blocks / uint64 reads / guard calls, and check each for the same missing-guard pattern. **READ `references/rg-guide.md`** for the same-file sibling scan technique.
 
 ### 3b: Sink Family Discovery + Checklist
 
@@ -127,7 +141,7 @@ Then **explicitly search each discovered family, even if no tool hit it.** A fam
 
 ### 3c: False-Positive Verification
 
-For each candidate judged "guarded" or "not a variant": verify the judgment checked ALL path types, not just one. See `references/acceptance-checklist.md`.
+For each candidate judged "guarded" or "not a variant": verify the judgment checked ALL path types, not just one. **READ `references/acceptance-checklist.md`** for the verification checklist.
 
 ### 3d: Amplification Factor Search
 
@@ -139,7 +153,7 @@ Search for **systematic amplifiers** — one fix closes many variants:
 | Source-level no validation | Source function distributes attacker input without validating | Check source function implementation for validation before distribution |
 | Log-only guard | Guard check logs failure but does not return/break | grep for guard-failure logging; check if control flow continues past the log |
 
-See `references/rg-guide.md` for grep patterns.
+See `references/rg-guide.md` for grep patterns. **使用前先读 `references/rg-guide.md`**——它包含 base-class no-op guard、source-level no validation、log-only guard 三类 amplification factor 的 grep 模式。
 
 ## Step 4: Cross-Validation
 
@@ -210,6 +224,9 @@ A human-readable report with: summary tables (by severity, by rule, by category)
 | "Only searching the seed's stub file is enough" | Other stub files may have the same unguarded pattern. Cross-file variants are easy to miss. Apply per-case guard audit to EACH stub with uint64 reads. |
 | "The seed points to a sink class → I only need to search that sink's paths" | The seed tells you WHERE the vulnerability is, not WHERE TO SEARCH. Other sink families, other IPC stub cases, and hidden command-path sinks may share the same missing guard. Search all layers: audit all stubs, trace all families, check all path types. |
 | "MCP tools failed → use bash" | MCP is now patched (65/65 tools, 38 verified). Use MCP for query dev/compile/run/decode. See `references/ql-mcp-playbook.md`. |
+| "I know the CodeQL/CPGQL API from memory → no need to read the guide" | CodeQL C++ API type names are non-obvious (`ReinterpretCast` not `ReinterpretExpr`, `getExpr()` not `getOperand()`). CPGQL has specific syntax patterns. ALWAYS read the reference guide first — it has correct names and copy-paste templates. 凭记忆写查询 = 语法错误 + 浪费时间. |
+| "grep/CodeQL already found the answer → skip codebadger" | Each tool has structural blind spots. codebadger provides negative evidence for Guard (`find_bounds_checks`) and intraprocedural data flow for Path (`get_variable_flow`) that grep/CodeQL can't. Skipping any tool leaves blind spots uncovered. |
+| "codebadger CPG takes too long to load → skip it" | Start CPG generation at the beginning of Step 1 (async). It will be ready by the time grep/CodeQL finish. The 90s wait is cheaper than a missed blind spot. |
 
 ## Red Flags — STOP and Re-check
 
@@ -224,10 +241,12 @@ A human-readable report with: summary tables (by severity, by rule, by category)
 - About to search only the seed's stub file (other stubs may have cross-file variants)
 - About to search only the layer the seed points to (sink class / IPC stub / path — search ALL layers)
 - About to skip project docs reading (codebase may use different function names for same security primitive)
+- About to write a CodeQL/CPGQL query without reading the corresponding reference guide first (`references/codeql-guide.md` / `references/codebadger-guide.md`)
+- About to skip codebadger because grep/CodeQL "already found the answer" — each tool has blind spots the others don't cover
 
 ## MCP Tools (Now Patched — 65/65 Working)
 
-Key workflow: `codeql_lsp_completion` → `codeql_query_compile` → `codeql_query_run` → `codeql_bqrs_decode` → `sarif_diff_runs` → `read_database_source`. See `references/ql-mcp-playbook.md` for full 65-tool reference.
+Key workflow: `codeql_lsp_completion` → `codeql_query_compile` → `codeql_query_run` → `codeql_bqrs_decode` → `sarif_diff_runs` → `read_database_source`. **使用 MCP 工具前先读 `references/ql-mcp-playbook.md`**——它包含 65 个工具的完整参考、决策树和 7 个高价值场景。
 
 **CodeQL practical constraints** (IMB lock, capability probes, canary, none-build boundaries): see `references/budget-rules.md` and `references/codeql-guide.md`.
 

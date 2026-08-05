@@ -8,3 +8,13 @@ __pycache__/
 # Editor
 *~
 .*.swp
+
+# Experiments
+v2/experiments/
+hunts/
+
+# Generated CodeQL test databases (regenerable, large)
+*.testproj/
+
+# Test run outputs (regenerable; .expected is the committed baseline)
+*.actual
