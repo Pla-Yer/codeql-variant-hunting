@@ -1,5 +1,9 @@
 # Runtime Guide
 
+## Step 0 实况 probe
+
+在 capability plan 前验证当前环境是否实际具备构建目标、运行 harness/fuzzer/sanitizer、访问目标服务/设备以及保存 replay 的权限。记录编译器/构建入口、运行环境、权限、可用 sanitizer/harness、失败原因和 hashed probe artifact。工具安装不等于目标可运行；环境不可用时将 runtime 标为 `unavailable` 并保留静态状态上限，工具可用但本次不要求 L5 时才可写 `not_applicable`。
+
 ## L5 运行时证据
 
 运行时证据证明可达、越权、状态变化——这是最高的证据等级。但 fuzz crash 不自动解释根因，不证明与种子同源。

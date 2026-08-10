@@ -1,19 +1,60 @@
-# ql-mcp 工具 Playbook — 变体狩猎 Agent 操作指南
+# ql-mcp 工具 Playbook
 
-> **最后更新**: 2026-08-04 | **服务器版本**: codeql-development-mcp-server v2.26.2 | **CodeQL CLI**: 2.26.1
-> **状态**: ✅ 本地 patch 已应用（`scripts/patch-ql-mcp-schema.sh --check` 确认）。65 个 MCP 工具全部有正确 schema。
-> **实测**: 38 个工具功能验证通过（20 个 patch 修复 + 18 个回归），1 个 handler 级 bug，3 个 schema 正确但未测（操作太重）。
+选择 CodeQL 后，在 ql-mcp 可用且支持目标操作时优先使用 ql-mcp；进入本文件前必须先完整阅读 `codeql-guide.md`。本文件只定义 ql-mcp 的当前工具契约、MCP 特有运行约束、工具目录、兼容 patch、维护方式与直接 CLI 降级场景。DB 差异见对应 DB guide，codebadger 见 `codebadger-guide.md`。
+
+> **验证环境**: codeql-development-mcp-server v2.26.2，CodeQL CLI 2.26.1
+> **当前状态**: 本地兼容 patch 必须已应用；用 `tools/codeql/patch-ql-mcp-schema.sh --check` 确认。ql-mcp 的 65 个工具均应暴露正确 schema。
+> **功能验证**: 38 个工具通过实测（20 个受 patch 影响的工具 + 18 个回归）；1 个已知 handler bug；4 个重操作工具仅验证 schema、未做功能实测。
+
+## 目录
+
+- [当前运行契约](#当前运行契约)
+- [兼容 patch](#兼容-patch)
+- [工具目录](#工具目录)
+- [已知问题](#已知问题)
+- [环境依赖工具](#环境依赖工具)
+- [高价值使用场景](#高价值使用场景)
+- [ql-mcp 工作流](#ql-mcp-工作流)
+- [反模式](#反模式)
+- [验证记录](#验证记录)
+- [维护](#维护)
+
+## 当前运行契约
+
+### `codeql_query_run` 是同步的，MCP 层先超时
+
+`codeql_query_run` 同步阻塞直到 codeql 子进程结束。**MCP 请求层有自己的超时，早于你传的 codeql `--timeout`**：
+- 传 `timeout=900` **不能**让 MCP 等 900s——MCP 在 ~60s 级就返回 `MCP error -32001: Request timed out`。
+- codeql 子进程**不被杀**，变孤儿继续跑（实测：进程仍在，写完 bqrs 后退出）。
+- 任何预期 >60s 的查询（冷缓存 setup ~5.7min build / ~11min no-build、global taint、全量 `count` 枚举）**必触发此超时**。
+
+**正确做法（长查询）**：
+1. **后台 warm-up**：DB 选定后，从 skill 根目录运行 `scripts/warm_db.sh <db>` 后台焐热 dataflow 缓存（复用 MCP server 的 `--common-caches`，使后续 MCP 查询命中热缓存 ~20s）。见 [`../SKILL.md`](../SKILL.md) Step 0。
+2. **后台跑 + 轮询**：冷查询用 bash `nohup codeql query run --database=<db> --common-caches=<mcp-cache> --output=<logdir>/results.bqrs <q.ql> &`，记 logdir，轮询 `results.bqrs` 出现即完成。`warm_db.sh` 已自动检测 `--common-caches` 并打印现成 poll 命令。
+3. **不中途 SIGKILL**：杀在途查询 → 缓存没完整落盘 → 下一查询重做 setup。要么等完，要么改有界查询（`exists` 短路，别用全量 `count`）。
+
+### IMB 锁：同 DB 串行
+
+同一 DB 上**不能并行** `codeql query run`（磁盘缓存互斥锁，fatal）。warm-up 跑着时，不要同 DB 再起查询。不同 DB 可并行。
+
+### 非 `@kind` 查询的 metadata 警告
+
+非 `@kind`（纯表）查询会打印 `Query interpretation failed - Query metadata is incomplete. Missing required field(s): kind`。**非致命**——BQRS 照常写出，照常用 `codeql_bqrs_decode` 读。忽略即可。
+
+### MCP 与后台 CLI 的边界
+
+仅当查询 **预期 <60s**（热缓存、有界结构查询、`exists` 短路）时，`codeql_query_run` 才一次返回。冷 DB / global taint / 全量枚举 → 必须 bash 后台。**判断：先 `codeql_bqrs_info` 不可能（没跑）；按 DB 冷热预估——冷就走 warm_db.sh + 后台。**
 
 ---
 
-## 一、核心结论（30 秒速读）
+### 当前能力摘要
 
 | 类别 | 数量 | 状态 |
 |------|------|------|
-| ql-mcp 工具（正确 schema） | 41 | ✅ 全部有正确 properties + required |
-| ql-mcp 工具（patch 修复后正确 schema） | 24 | ✅ patch 前 schema 为空，patch 后全部正确 |
-| codebadger（Joern/CPG）工具 | 24 | ✅ 全部正常 |
-| **合计** | **65** | **0 个空 schema** |
+| ql-mcp 工具 | 65 | 兼容 patch 生效时 0 个空 schema |
+| 功能实测通过 | 38 | 20 个受 patch 影响的工具 + 18 个回归 |
+| 已知 handler bug | 1 | `codeql_generate_log-summary` |
+| 重操作、未做功能实测 | 4 | `codeql_database_create`、`codeql_test_run/accept/extract` |
 
 **已知问题**：
 - `codeql_lsp_diagnostics` — 只接受内联 `ql_code`，不能解析 `import cpp`（设计限制，非 bug）
@@ -21,18 +62,18 @@
 - `codeql_database_create` / `codeql_test_run` / `codeql_test_accept` / `codeql_test_extract` — schema 正确但未实测（操作太重）
 - `list_codeql_databases` / `list_query_run_results` / `list_mrva_run_results` — 需设置环境变量
 
-**Patch 维护**：
+**Patch 状态**：
 ```bash
-./scripts/patch-ql-mcp-schema.sh --check   # 验证 patch 状态
-./scripts/patch-ql-mcp-schema.sh           # 应用（npm update 后需重新运行）
-./scripts/patch-ql-mcp-schema.sh --revert  # 回退
+tools/codeql/patch-ql-mcp-schema.sh --check
+tools/codeql/patch-ql-mcp-schema.sh
+tools/codeql/patch-ql-mcp-schema.sh --revert
 ```
 
 ---
 
-## 二、根因分析与修复
+## 兼容 patch
 
-### 2.1 Bug 是什么
+### Patch 目标
 
 服务器有 65 个工具。24 个 CLI 包装工具（`codeql_bqrs_info`、`codeql_query_compile` 等）的**工具定义中本来就有正确的 Zod schema**（如 `codeql_bqrs_info` 定义了 `file: z.string().describe("BQRS file to examine")`）。
 
@@ -42,7 +83,7 @@
 
 MCP 框架执行 `additionalProperties: false`，阻止调用者传递任何参数。handler 内部验证报错 "must have required property 'X'"。
 
-### 2.2 修复
+### Patch 内容
 
 改 dist 第 194709 行一行：
 
@@ -55,17 +96,17 @@ raw shape 直接传给 `getZodSchemaObject()`，它识别为 Zod raw shape，调
 
 **代价**：丢失 `buildEnhancedToolSchema` 的属性名纠错功能（如把 `File` 建议为 `file`），但 MCP 客户端应使用 schema 定义的精确属性名，不影响功能。
 
-### 2.3 验证
+### Patch 验证
 
 通过原始 MCP `tools/list` 请求验证：**65 个工具，0 个空 schema，全部有正确 properties + required 字段**。
 
-功能实测：20 个之前损坏的工具完全可用（包括核心链路 compile→run→BQRS info/decode/interpret→SARIF diff），1 个 handler 级 bug，18 个之前正常的工具无回归。
+功能实测：受 patch 影响的 20 个工具可用（包括核心链路 compile→run→BQRS info/decode/interpret→SARIF diff），1 个 handler 级 bug，18 个回归工具无回归。
 
-详见 §十二 验证结果。
+详见“验证记录”。
 
 ---
 
-## 三、全部 65 个工具参考
+## 工具目录
 
 ### 3.1 LSP 代码导航家族（★写查询时首选）
 
@@ -86,11 +127,11 @@ raw shape 直接传给 `getZodSchemaObject()`，它识别为 Zod raw shape，调
 
 ### 3.2 查询执行与编译（★patch 修复）
 
-| 工具 | 必需参数 | 可选参数 | 功能 | 实测 |
-|------|----------|----------|------|------|
-| `codeql_query_compile` | `query` | `database`, `dump-dil`, `library`, `logDir`, `output`, `warnings`, `verbose`, `additionalArgs` | 编译检查 | ✅ 编译成功 |
-| `codeql_query_run` | `database` | `query` 或 `queryName`+`queryLanguage`, `queryPack`, `sourceFiles`, `format`, `interpretedOutput`, `evaluator-log`, `timeout`, `threads`, `ram`, `logDir`, ... | 运行查询→BQRS→SARIF | ✅ 25.8s 全链路 |
-| `codeql_database_analyze` | `database`, `queries` | `output`, `format`, `download-location`, `threads`, `ram`, `timeout`, `logDir`, `rerun`, `format`, `verbose`, `additionalArgs` | 批量分析数据库 | ✅ 2.9MB SARIF 输出 |
+| 工具 | 必需参数 | 可选参数 | 功能 | 实测/警告 |
+|------|----------|----------|------|----------|
+| `codeql_query_compile` | `query` | `dump-dil`, `library`, `logDir`, `output`, `warnings`, `verbose`, `additionalArgs` | 编译检查（**不接 DB**） | ✅ 编译成功。⚠️ `database` 参传了会 `Unknown option: '--database'`（`codeql query compile` 是编译期，无 DB）。⚠️ 默认 `dump-dil` 开 → DIL 巨大 → stdout 溢出 `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`；**必须传 `dump-dil:false`**。有 `import` 的查询用本工具（`codeql_lsp_diagnostics` 内联不解析 import）。 |
+| `codeql_query_run` | `database` | `query` 或 `queryName`+`queryLanguage`, `queryPack`, `sourceFiles`, `format`, `interpretedOutput`, `evaluator-log`, `timeout`, `threads`, `ram`, `logDir`, ... | 运行查询→BQRS→SARIF | ⚠️ **同步**：MCP 层 ~60s 级超时早于 `timeout` 参数（传 `timeout=900` 不让 MCP 等）→子进程孤儿继续跑。冷/长查询走 warm-up + 后台 poll。热缓存实测 18–26s。**同 DB 串行**。 |
+| `codeql_database_analyze` | `database`, `queries` | `output`, `format`, `download-location`, `threads`, `ram`, `timeout`, `logDir`, `rerun`, `format`, `verbose`, `additionalArgs` | 批量分析数据库 | ✅ 2.9MB SARIF 输出；同样受同步超时约束 |
 | `codeql_database_create` | `database` | `language`, `source-root`, `command`, `build-mode`, `threads`, `ram`, `overwrite`, `extractorEnv`, ... | 创建 CodeQL 数据库 | Schema 正确，未测 |
 | `codeql_query_format` | `files` | `output`, `in-place`, `check-only`, `backup`, `no-syntax-errors`, `verbose`, `additionalArgs` | 格式化 .ql 文件 | ✅ check-only 通过 |
 
@@ -99,7 +140,7 @@ raw shape 直接传给 `getZodSchemaObject()`，它识别为 Zod raw shape，调
 | 工具 | 必需参数 | 可选参数 | 功能 | 实测 |
 |------|----------|----------|------|------|
 | `codeql_bqrs_info` | `file` | `format`, `paginate-rows`, `paginate-result-set`, `verbose`, `additionalArgs` | 查看 BQRS result set 元数据 | ✅ 20 rows, 2 cols |
-| `codeql_bqrs_decode` | `files` | `format`, `output`, `result-set`, `sort-key`, `sort-direction`, `no-titles`, `entities`, `rows`, `start-at`, `verbose`, `additionalArgs` | 解码 BQRS 为 text/csv/json | ✅ 5 行 text 表格 |
+| `codeql_bqrs_decode` | `files` | `format`, `output`, `result-set`, `sort-key`, `sort-direction`, `no-titles`, `entities`, `rows`, `start-at`, `verbose`, `additionalArgs` | 解码 BQRS 为 text/csv/json | ✅ 5 行 text 表格。⚠️ **大结果内联截断**（实测 242KB+ → 截断 + 存文件，提示 "use Task tool to process"）。先 `codeql_bqrs_info` 看 `rows` 数；大结果传 `output=<file>` 写盘 + `maxLines`/`rows` 分页 + `entities=url` 拿定位串；脚本按 `(func,file,param)` 去重。 |
 | `codeql_bqrs_interpret` | `file`, `format`, `t` | `output`, `database`, `max-paths`, `sarif-*`, `csv-location-format`, `threads`, ... | BQRS → SARIF/CSV/graph | ✅ SARIF 转换成功 |
 
 **BQRS 工作流**：
@@ -164,7 +205,7 @@ codeql_query_run → results.bqrs
 | 工具 | 必需参数 | 可选参数 | 功能 | 状态 |
 |------|----------|----------|------|------|
 | `codeql_generate_query-help` | `query` | `outputFile`, `format`, `verbose`, `additionalArgs` | 生成查询帮助文档 | ✅ 报告无 .qhelp |
-| `codeql_generate_log-summary` | `inputLog` | `outputFile`, `format`, `minify-output`, `utc`, `verbose`, `additionalArgs` | ⚠️ Handler bug：传 `--inputLog=` 而非位置参数 | ⚠️ 见 §四 |
+| `codeql_generate_log-summary` | `inputLog` | `outputFile`, `format`, `minify-output`, `utc`, `verbose`, `additionalArgs` | ⚠️ Handler bug：传 `--inputLog=` 而非位置参数 | ⚠️ 见“已知问题” |
 
 ### 3.9 性能分析与缓存
 
@@ -183,8 +224,8 @@ codeql_query_run → results.bqrs
 |------|----------|----------|------|------|
 | `register_database` | `db_path` | — | 注册 DB（验证结构） | ✅ |
 | `read_database_source` | `databasePath` | `filePath`/`prefix`, `startLine`/`endLine`, `maxEntries` | 从 DB src.zip 读源码 | ✅ rs_image_cache.cpp:140-160 |
-| `list_codeql_databases` | — | `language` | ⚠️ 需 `CODEQL_DATABASES_BASE_DIRS` | ⚠️ 见 §五 |
-| `list_query_run_results` | — | `language`/`queryName`/`queryPath` | ⚠️ 需 `CODEQL_QUERY_RUN_RESULTS_DIRS` | ⚠️ 见 §五 |
+| `list_codeql_databases` | — | `language` | ⚠️ 需 `CODEQL_DATABASES_BASE_DIRS` | ⚠️ 见“环境依赖工具” |
+| `list_query_run_results` | — | `language`/`queryName`/`queryPath` | ⚠️ 需 `CODEQL_QUERY_RUN_RESULTS_DIRS` | ⚠️ 见“环境依赖工具” |
 | `list_mrva_run_results` | — | `runId` | ⚠️ 需 `CODEQL_MRVA_RUN_RESULTS_DIRS` | 未使用 |
 
 ### 3.11 Annotation/Audit 工具
@@ -193,7 +234,7 @@ codeql_query_run → results.bqrs
 
 ---
 
-## 四、已知问题
+## 已知问题
 
 ### 4.1 `codeql_generate_log-summary` handler bug
 
@@ -216,11 +257,11 @@ Handler 输出：`codeql generate log-summary --inputLog=<path>` → "Missing re
 
 只接受 `ql_code`（内联），不能解析 `import cpp`。即使设置 `search_path` 和 `workspace_uri` 也不行。
 
-**替代方案**：用 `codeql_lsp_document_symbols` / `codeql_lsp_completion` / `codeql_lsp_definition` / `codeql_lsp_references`（接受 `file_path`，能解析 import）。或用 `codeql_query_compile`（patch 后可用）编译检查。
+**替代方案**：用 `codeql_lsp_document_symbols` / `codeql_lsp_completion` / `codeql_lsp_definition` / `codeql_lsp_references`（接受 `file_path`，能解析 import），或用 `codeql_query_compile` 编译检查。
 
 ---
 
-## 五、环境依赖工具
+## 环境依赖工具
 
 ### 5.1 `list_codeql_databases`
 
@@ -248,7 +289,7 @@ export CODEQL_QUERY_RUN_RESULTS_DIRS=/tmp/opencode/ql-results
 
 ---
 
-## 六、7 个高价值使用场景（全部已验证）
+## 高价值使用场景
 
 ### 场景 1：用 LSP document_symbols 防止类名错误
 
@@ -328,7 +369,7 @@ profile_codeql_query(
 
 ---
 
-## 七、决策树：全 MCP 工作流（patch 后）
+## ql-mcp 工作流
 
 ```
 你要做什么？
@@ -342,10 +383,12 @@ profile_codeql_query(
 │  ├─ 快速语法检查 → validate_codeql_query
 │  └─ 格式化 → codeql_query_format
 │
-├─ 编译/运行查询（★patch 后全 MCP 可用）
-│  ├─ 编译检查 → codeql_query_compile(query=<.ql>)
-│  ├─ 运行查询 → codeql_query_run(database=<db>, query=<.ql>, format="sarif-latest", interpretedOutput=<out>)
-│  ├─ 批量分析 → codeql_database_analyze(database=<db>, queries=<.ql>, format="sarif-latest", output=<out>)
+├─ 编译/运行查询（当前 schema 可调用；运行仍受同步超时约束）
+│  ├─ DB 选定后 warm-up → bash tool-forge/scripts/warm_db.sh <db>（后台，复用 MCP cache）
+│  ├─ 编译检查（API/语法错误不到达 DB）→ codeql_query_compile(query=<.ql>, dump-dil:false)  ⚠️ 不传 database
+│  ├─ 短查询（热缓存/<60s，有界/exists）→ codeql_query_run(database, query, format, interpretedOutput)  ✅ MCP 一次返回
+│  ├─ 长查询（冷/global taint/全量 count）→ bash nohup codeql query run --common-caches=<mcp> ... & + poll results.bqrs  ⚠️ MCP 必超时
+│  ├─ 批量分析 → codeql_database_analyze(database, queries, format, output)（同样受同步超时约束）
 │  └─ 安装依赖 → codeql_pack_install(packDir=<qlpack-dir>)
 │
 ├─ 分析结果
@@ -383,23 +426,25 @@ profile_codeql_query(
    └─ 从日志分析 → profile_codeql_query_from_logs
 ```
 
-**唯一需要 bash 的**：`codeql_generate_log-summary`（handler bug，用 `bash: codeql generate log-summary <file>`）。
+**需要 bash 的场景（不止 log-summary）**：
+1. `codeql_generate_log-summary`（handler bug，见 §4.1）。
+2. **冷/长查询的后台运行 + 轮询**：`codeql_query_run` 同步，MCP 层约 60 秒超时；冷 DB setup（5.7–11 分钟）/global taint/全量 count 必须 `nohup ... &` + poll `results.bqrs`。用 `tool-forge/scripts/warm_db.sh` 自动化。
 
 ---
 
-## 八、反模式
+## 反模式
 
 ### ❌ 不要用 lsp_diagnostics 验证有 import 的查询
 
 `lsp_diagnostics` 只接受 `ql_code`（内联），不能解析 `import cpp`。
 
-**替代**：用 `codeql_lsp_document_symbols`（接受 `file_path`）或 `codeql_query_compile`（patch 后可用）。
+**替代**：用 `codeql_lsp_document_symbols`（接受 `file_path`）或 `codeql_query_compile`。
 
 ### ❌ 不要混淆失败类型
 
 | 失败信息 | 含义 | 行动 |
 |----------|------|------|
-| "must have required property 'X'" | patch 未应用或 npm update 覆盖了 patch | 运行 `./scripts/patch-ql-mcp-schema.sh` |
+| "must have required property 'X'" | patch 未应用或 npm update 覆盖了 patch | 运行 `tools/codeql/patch-ql-mcp-schema.sh` |
 | "No database base directories configured" | 环境变量未设置 | 设 `CODEQL_DATABASES_BASE_DIRS` 或用 `register_database` |
 | "could not resolve module cpp" | lsp_diagnostics 内联限制 | 用 `codeql_lsp_document_symbols` 代替 |
 | "Missing required parameter: '<input>'" | `codeql_generate_log-summary` handler bug | 用 bash `codeql generate log-summary <file>` |
@@ -408,145 +453,37 @@ profile_codeql_query(
 
 `npm update codeql-development-mcp-server` 会覆盖 dist 文件，24 个工具的 schema 会重新变为空。
 
-**检查**：`./scripts/patch-ql-mcp-schema.sh --check`
-**修复**：`./scripts/patch-ql-mcp-schema.sh`
+**检查**：`tools/codeql/patch-ql-mcp-schema.sh --check`
+**修复**：`tools/codeql/patch-ql-mcp-schema.sh`
 
 ---
 
-## 九、codebadger（Joern/CPG）工具
+## 验证记录
 
-codebadger MCP 服务器提供 24 个工具，用于 C/C++ 代码的 Code Property Graph 分析。**全部实测正常**，独立于 ql-mcp。
-
-### 9.1 核心工作流
-
-```
-1. get_backend_status → 检查后端负载
-2. generate_cpg → 生成 CPG（snippet/local/github）
-3. get_cpg_status → 轮询直到 status=ready（30-90s）
-4. 查询工具（find_*_overflow, find_use_after_free, find_taint_flows 等）
-5. remove_cpg → 释放资源
-```
-
-### 9.2 漏洞检测工具
-
-| 工具 | 检测类型 | CWE | 实测 |
-|------|----------|-----|------|
-| `find_stack_overflow` | 栈缓冲区溢出 | CWE-121 | ✅ |
-| `find_heap_overflow` | 堆缓冲区溢出 | CWE-122 | Schema 正确 |
-| `find_use_after_free` | UAF | CWE-416 | ✅ |
-| `find_double_free` | Double-Free | — | Schema 正确 |
-| `find_null_pointer_deref` | 空指针解引用 | CWE-476 | Schema 正确 |
-| `find_integer_overflow` | 整数溢出 | CWE-190 | Schema 正确 |
-| `find_format_string_vulns` | 格式化字符串 | CWE-134 | Schema 正确 |
-| `find_command_injection_sinks` | 命令注入 | CWE-78 | Schema 正确 |
-| `find_toctou` | TOCTOU 竞争 | CWE-367 | Schema 正确 |
-| `find_uninitialized_reads` | 未初始化读取 | CWE-457 | Schema 正确 |
-
-### 9.3 数据流分析工具
-
-| 工具 | 功能 |
-|------|------|
-| `find_taint_sources` | 定位外部输入点 |
-| `find_taint_sinks` | 定位危险 sink |
-| `find_taint_flows` | source→sink 污染流（支持 auto 模式） |
-
-### 9.4 代码导航工具
-
-| 工具 | 功能 |
-|------|------|
-| `get_call_graph` | 调用图（incoming/outgoing） |
-| `get_cfg` | 控制流图 |
-| `get_program_slice` | 程序切片（backward/forward） |
-| `get_variable_flow` | 变量数据依赖 |
-| `get_type_definition` | 类型/结构体定义 |
-| `list_methods` / `list_calls` / `list_parameters` | 方法/调用/参数列表 |
-| `run_cpgql_query` | 原始 CPGQL 查询 |
-| `get_cpgql_syntax_help` | CPGQL 语法帮助 |
-
-### 9.5 注意事项
-
-- CPG 生成需要 30-90 秒（snippet）到数分钟（大项目）
-- 大项目（>15,000 LoC）需要用户确认或提供子目录路径
-- `find_taint_flows` 的 auto 模式可能需要 5-10 分钟
-- 使用后调用 `remove_cpg` 释放资源
-
----
-
-## 十、快速参考卡
-
-### 10.1 核心查询工作流（全 MCP，无需 bash）
-
-```
-# 1. 安装依赖
-codeql_pack_install(packDir=<qlpack-dir>)
-
-# 2. 编译检查
-codeql_query_compile(query=<query.ql>)
-
-# 3. 运行查询
-codeql_query_run(database=<db>, query=<query.ql>, format="sarif-latest", interpretedOutput=<out.sarif>)
-# 或
-codeql_database_analyze(database=<db>, queries=<query.ql>, format="sarif-latest", output=<out.sarif>)
-
-# 4. 分析结果
-sarif_list_rules(sarifPath=<out.sarif>)
-sarif_rule_to_markdown(sarifPath=<out.sarif>, ruleId=<id>)
-
-# 5. 对比迭代
-sarif_store(sarifPath=<q1.sarif>, label="Q1")
-sarif_store(sarifPath=<q2.sarif>, label="Q2")
-sarif_diff_runs(cacheKeyA=<key1>, cacheKeyB=<key2>)
-```
-
-### 10.2 写查询时的 LSP 辅助
-
-```
-# 防止类名错误
-codeql_lsp_document_symbols(file_path=<lib.qll>, workspace_uri=<pack-root>)
-
-# 防止方法名错误
-codeql_lsp_completion(file_path=<query.ql>, line=<0-based>, character=<0-based>, workspace_uri=<pack-root>)
-
-# 查看定义
-codeql_lsp_definition(file_path=<query.ql>, line=<0-based>, character=<0-based>, workspace_uri=<pack-root>)
-
-# 查找引用
-codeql_lsp_references(file_path=<query.ql>, line=<0-based>, character=<0-based>, workspace_uri=<pack-root>)
-```
-
-### 10.3 唯一需要 bash 的场景
-
-```bash
-# codeql_generate_log-summary handler bug
-codeql generate log-summary <evaluator-log.jsonl>
-```
-
----
-
-## 十一、测试环境
+### 测试环境
 
 | 项 | 值 |
 |---|---|
 | MCP 服务器 | codeql-development-mcp-server v2.26.2 |
 | 服务器路径 | /root/.local/lib/node_modules/codeql-development-mcp-server/ |
 | CodeQL CLI | 2.26.1 (/opt/codeql/2.26.1/codeql/codeql) |
-| 测试数据库 | /srv/workspace/G2D-Sec/codeql-dbs/graphic_2d-cpp-none-db (C/C++, 1.26M LoC) |
+| 测试数据库 | build: `/srv/workspace/.../codeql/graphic_2d_db` (C/C++, **1.26M LoC**, 真实 ninja 构建)；no-build: `/srv/workspace/G2D-Sec/codeql-dbs/graphic_2d-cpp-none-db` (过度索引, 4M+ 表达式/743K 函数) |
 | 测试查询 | /srv/workspace/G2D-Sec/reports/variant-hunt/CachePidDecodedNoCallingPidCheck.ql |
 | 测试 SARIF | result.sarif (42 results) + result2.sarif (3 results) |
 
 ---
 
-## 十二、验证结果（2026-08-04）
+### 工具验证（2026-08-04）
 
-### 12.1 Patch 修复的工具实测
+#### 受兼容 patch 影响的工具
 
 | # | 工具 | 参数 | 结果 |
 |---|------|------|------|
 | 1 | `codeql_bqrs_info` | `file` | ✅ 20 rows, 2 cols |
 | 2 | `codeql_bqrs_decode` | `files`, `format`, `rows` | ✅ 5 行 text 表格 |
 | 3 | `codeql_bqrs_interpret` | `file`, `format`, `t`, `output` | ✅ BQRS → SARIF |
-| 4 | `codeql_query_compile` | `query`, `dump-dil` | ✅ 编译成功 |
-| 5 | `codeql_query_run` | `database`, `query`, `format`, `interpretedOutput` | ✅ 25.8s 全链路 |
+| 4 | `codeql_query_compile` | `query`, `dump-dil=false` | ✅ 编译成功（⚠️ 默认 dump-dil 溢出 stdout；⚠️ 传 `database` 被拒） |
+| 5 | `codeql_query_run` | `database`, `query`, `format`, `interpretedOutput` | ✅ 18–26s 全链路（**热缓存**）；冷查询 MCP 同步超时→后台运行 |
 | 6 | `codeql_query_format` | `files`, `check-only` | ✅ |
 | 7 | `codeql_database_analyze` | `database`, `queries`, `format`, `output`, `threads` | ✅ 2.9MB SARIF |
 | 8 | `codeql_resolve_database` | `database` | ✅ DB 元数据 |
@@ -567,11 +504,11 @@ codeql generate log-summary <evaluator-log.jsonl>
 | 23 | `codeql_resolve_languages` | — | ✅ 15 个提取器 |
 | 24 | `codeql_resolve_queries` | — | ✅ 60+ 个套件 |
 
-### 12.2 回归测试（patch 前已正常工作的工具）
+#### 回归工具
 
 18/18 全部通过，无回归。
 
-### 12.3 最终对比
+#### 兼容 patch 对比
 
 | 指标 | Patch 前 | Patch 后 |
 |------|----------|----------|
@@ -579,26 +516,22 @@ codeql generate log-summary <evaluator-log.jsonl>
 | 可用工具总数 | 41 | **65** |
 | 实测通过 | 18 | **38+** |
 | handler 级 bug | 24 | **1** |
-| 核心查询链路 | ❌ 全需 bash | ✅ 全 MCP 可用 |
+| 核心查询链路（schema 可调用性） | ❌ 未应用 patch 时需 bash 包装 | ✅ 应用 patch 后 MCP 可调；冷/长查询仍需后台 CLI |
 
 ---
 
-## 十三、维护说明
+## 维护
 
-### 13.1 Patch 维护
+### Patch 维护
 
-- **npm update 后**：`./scripts/patch-ql-mcp-schema.sh` 重新应用
-- **检查状态**：`./scripts/patch-ql-mcp-schema.sh --check`
-- **回退**：`./scripts/patch-ql-mcp-schema.sh --revert`
-- **手动应用**：`patch -p1 < scripts/ql-mcp-schema-fix.patch`（需调整路径）
+- **npm update 后**：`tools/codeql/patch-ql-mcp-schema.sh` 重新应用
+- **检查状态**：`tools/codeql/patch-ql-mcp-schema.sh --check`
+- **回退**：`tools/codeql/patch-ql-mcp-schema.sh --revert`
+- **手动应用**（仓库根目录）：`PKG=$(npm root -g)/codeql-development-mcp-server && patch -d "$PKG" -p1 < tools/codeql/ql-mcp-schema-fix.patch`
 - **服务器升级后**：如果上游修复了此 bug（`buildEnhancedToolSchema` 不再产生空 schema），patch 脚本会检测目标行不匹配并拒绝应用
 
-### 13.2 上游 bug 报告
+### 上游 bug 报告
 
 - 仓库: https://github.com/advanced-security/codeql-development-mcp-server
 - Bug: `buildEnhancedToolSchema()` (src/lib/tool-schema.ts) 用 `z.object(shape).passthrough().transform()` 包裹 raw shape，导致 `zod-to-json-schema` 转换器输出空 schema
 - 修复建议: 在 `registerCLITool()` 中直接传 raw shape 给 `registerTool(inputSchema)`，或让 `getZodSchemaObject()` / `normalizeObjectSchema()` 正确解包 ZodEffects
-
-### 13.3 codebadger 工具维护
-
-独立于 ql-mcp，有自己的后端。用 `get_backend_status` 检查负载后再生成 CPG。

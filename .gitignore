@@ -12,6 +12,12 @@ __pycache__/
 # Experiments
 v2/experiments/
 hunts/
+v2/eval/
+v2/workspace/
+v2/.codeartsdoer/
+
+# olds
+v2_old/
 
 # Generated CodeQL test databases (regenerable, large)
 *.testproj/
