@@ -1,3 +1,0 @@
-| test.cpp:25:10:25:19 | call to ReadUint64 | Q3: no effective guard at line 25 |
-| test.cpp:45:18:45:27 | call to ReadUint64 | Q3: no effective guard at line 45 |
-| test.cpp:51:18:51:27 | call to ReadUint64 | Q3: no effective guard at line 51 |

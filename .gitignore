@@ -1,4 +1,26 @@
-/.codeartsdoer
-/api-reference.md
-/queries
-/SKILL.md
+# Python
+__pycache__/
+*.pyc
+
+# Superpowers process artifacts (SDD dispatch/review transcripts)
+.superpowers/
+
+# Editor
+*~
+.*.swp
+
+# Experiments
+v2/experiments/
+hunts/
+v2/eval/
+v2/workspace/
+v2/.codeartsdoer/
+
+# olds
+v2_old/
+
+# Generated CodeQL test databases (regenerable, large)
+*.testproj/
+
+# Test run outputs (regenerable; .expected is the committed baseline)
+*.actual

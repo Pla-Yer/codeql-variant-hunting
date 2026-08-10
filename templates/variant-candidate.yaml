@@ -1,0 +1,48 @@
+candidate_id: CANDIDATE-ID
+seed_id: SEED-ID
+location:
+  file: path/to/file.cpp
+  line: 0
+  function: qualified-function-name
+missing_invariant: description
+# Optional structured fields (schema-allowed). `location` above is the SINK site;
+# `sink` names the sink function and `source_location` is the source-API call site.
+sink: sink-function-name
+source_location:
+  file: path/to/file.cpp
+  line: 0
+  function: OnRemoteRequest
+evidence_chain:
+  # Each level is null (not achieved) or {stage, method} (achieved).
+  E0: null
+  E1: null
+  E2: null
+  E3: null
+  E4a: null
+  E4b: null
+  E5: null
+evidence_limitations:
+  - level: E0
+    reason: "Not yet attempted"
+  - level: E1
+    reason: "Not yet attempted"
+  - level: E2
+    reason: "Not yet attempted"
+  - level: E3
+    reason: "Not yet attempted"
+  - level: E4a
+    reason: "Not yet attempted"
+  - level: E4b
+    reason: "Global flow not attempted"
+  - level: E5
+    reason: "No runtime reproduction"
+# Valid options:
+#   inventory_only | exploratory | static_candidate | supported_static
+#   | high_confidence_static | path_confirmed | confirmed
+# supported_static = E2(proof)+E3(proof) without E4a
+classification: inventory_only
+deduplication:
+  original_seed: false
+  known_advisory_or_fix: unresolved
+  prior_candidate: unresolved
+disposition: unresolved

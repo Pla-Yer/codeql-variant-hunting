@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencode.ai/skills/codeql-variant-hunting/stage-status.schema.json",
+  "title": "stage-status",
+  "description": "",
+  "type": "object",
+  "required": [
+    "stage",
+    "status",
+    "method",
+    "artifacts"
+  ],
+  "properties": {
+    "stage": {
+      "type": "string",
+      "enum": [
+        "P0",
+        "R0",
+        "S1a",
+        "S1b",
+        "Q0",
+        "Q1",
+        "Q2",
+        "Q3",
+        "Q4a",
+        "Q4b",
+        "Q5",
+        "A6",
+        "V7"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "running",
+        "query_complete",
+        "complete",
+        "degraded",
+        "timeout",
+        "blocked",
+        "compile_failed",
+        "error",
+        "not_applicable",
+        "invalidated"
+      ]
+    },
+    "method": {
+      "type": "string"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "scope": {
+      "type": "string"
+    },
+    "runtime_seconds": {
+      "type": "number"
+    },
+    "result_count": {
+      "type": [
+        "integer",
+        "string"
+      ]
+    },
+    "timeout": {
+      "type": "boolean"
+    },
+    "fallback_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "capabilities": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "profiling": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "detail": {
+      "type": "string"
+    },
+    "materialization_status": {
+      "type": "string"
+    },
+    "reason_code": {
+      "type": "string"
+    },
+    "reason_detail": {
+      "type": "string"
+    },
+    "manifest": {
+      "type": ["object", "null"]
+    },
+    "blocked_by": {
+      "type": ["string", "null"]
+    }
+  },
+  "additionalProperties": false
+}

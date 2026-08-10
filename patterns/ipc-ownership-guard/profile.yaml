@@ -1,0 +1,111 @@
+name: ipc-ownership-guard
+description: >-
+  IPC Parcel uint64 read (ReadUint64) flows to a cache/resource operation
+  keyed by a pid-embedded uniqueId, with no ExtractPid/IsValidCallingPid
+  ownership guard. Malicious apps can cross-process access/release other
+  processes' caches.
+language: cpp
+required_capabilities:
+  - irguards_dominance
+  - local_taint
+fallback_capabilities:
+  irguards_dominance: line_proximity
+  local_taint: variable_access
+source_model:
+  family: "MessageParcel::ReadUint64"
+  shape: "reference_parameter_write"
+  function_names: ["ReadUint64"]
+  description: >-
+    Reads a uint64_t by reference. The high 32 bits encode the originating
+    process pid (ExtractPid(id) = id >> 32). Attacker-controlled Parcel
+    can supply any uniqueId.
+sink_model:
+  family: "cache operations keyed by uint64_t uniqueId"
+  names:
+    - ReleaseDrawingImageCache
+    - GetDrawingImageCache
+    - ReleasePixelMapCache
+    - GetPixelMapCache
+    - ClearUifirstCache
+    - RegisterTypeface
+    - UnRegisterTypeface
+    - HasTypeface
+    - AvcodecVideoGet
+    - AvcodecVideoStop
+  description: >-
+    All accept uint64_t uniqueId/NodeId as key with no callingPid parameter.
+    Ownership validation is the IPC caller's responsibility.
+guard_model:
+  family: "ExtractPid / IsValidCallingPid"
+  effective_when: >-
+    GuardCondition.controls(sinkBlock, testIsTrue) AND
+    guard checks same semantic value that reaches the sink
+  primary_method: IRGuards
+  supplementary_method: Dominance
+  diagnostic_method: AST sameCaseBlock
+  fallback_method: line_proximity
+variant_dimensions:
+  - sibling IPC stub cases in the same OnRemoteRequest switch
+  - sibling cache classes with same ownership pattern
+  - renamed ExtractPid wrappers or alternative pid-extraction idioms
+  - guard variants (IsValidCallingPid wrapper vs inline ExtractPid == callingPid)
+  - alternative flow shapes (field, cast, alias, multi-hop)
+sibling_discovery:
+  enabled: true
+  scope:
+    pattern_syntax: codeql_matches
+    include:
+      - "foundation/graphic/graphic_2d/%_stub.cpp"
+      - "foundation/graphic/graphic_2d/%/%_stub.cpp"
+    exclude:
+      - "%/test/%"
+      - "%/tests/%"
+      - "%/mock/%"
+      - "%/fuzz/%"
+  challenge_scope:
+    pattern_syntax: codeql_matches
+    include:
+      - "foundation/graphic/graphic_2d/%.cpp"
+      - "foundation/graphic/graphic_2d/%/%.cpp"
+    exclude:
+      - "%/test/%"
+      - "%/tests/%"
+      - "%/mock/%"
+      - "%/fuzz/%"
+  entry_contract:
+    function_name: OnRemoteRequest
+    must_be_override: true
+    input_parcel_parameter:
+      index: 1
+      expected_name: data
+      expected_type_name: MessageParcel
+  queries:
+    inventory: s1a-sibling-shape-inventory.ql
+    classify: s1b-sibling-classify.ql
+    challenge: q5f-sibling-coverage.ql
+  shape_library: SiblingShapes.qll
+  known_canaries:
+    - id: seed-source
+      selector: {role: source, api_qualified_name: "OHOS::MessageParcel::ReadUint64"}
+      # expected_target_declaring_type records the REAL-DB declaring type: the
+      # seed data.ReadUint64 resolves to OHOS::Parcel::ReadUint64 (base class),
+      # NOT OHOS::MessageParcel. A future re-tightening of isParcelReadFamilyTarget
+      # to MessageParcel-only drops this seed (SOURCE_TARGET_NOT_READ_FAMILY) and
+      # keep_count silently returns to 0 -- this assertion + s1b_decision: keep
+      # make that regression loud. (Validator does not yet enforce this field;
+      # it is an audit assertion. Selector api_qualified_name stays MessageParcel
+      # so the fixture e2e canary still resolves.)
+      expected: {s1a: hit, s1b_decision: keep, reason_code: SOURCE_KEEP, expected_target_declaring_type: "OHOS::Parcel"}
+    - id: seed-sink
+      selector: {role: sink, api_qualified_name: "OHOS::Rosen::ClearUifirstCache"}
+      expected: {s1a: hit, s1b_decision: keep, reason_code: SINK_COOCCURRENCE_CANDIDATE}
+    - id: known-source-sibling
+      selector: {role: source, api_qualified_name: "OHOS::MessageParcel::ReadInt32"}
+      expected: {s1a: hit, s1b_decision: keep, reason_code: SOURCE_KEEP}
+    - id: reply-negative
+      fixture_only: true
+      selector:
+        role: source
+        api_qualified_name: "OHOS::MessageParcel::ReadInt32"
+        # relative_file_pattern / start_line added per-target when stable
+      expected: {s1a: hit, s1b_decision: drop, reason_code: SOURCE_RECEIVER_KNOWN_NON_INPUT}

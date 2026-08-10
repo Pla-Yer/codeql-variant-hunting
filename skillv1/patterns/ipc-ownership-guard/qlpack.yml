@@ -1,4 +1,0 @@
-name: g2d-sec/ipc-ownership-guard-variants
-version: 0.1.0
-dependencies:
-  codeql/cpp-all: "*"
